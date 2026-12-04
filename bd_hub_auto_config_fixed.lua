@@ -1,4 +1,4 @@
-local VERSION = "2.2.0"
+local VERSION = "2.3.0"
 local CFG_FILE = "mewhub_cfg.json"
 local PROFILE_FILE = "mewhub_profiles.json"
 local LEGACY_CFG_FILE = "bd_hub_cfg.json"
@@ -8,7 +8,7 @@ local G = getgenv()
 G.MewHubAutoload = nil
 local TOKEN = {}
 G.MewHubToken = TOKEN
-if G.MewHub and G.MewHub.Unload then pcall(G.MewHub.Unload) end
+if G.MewHub and G.MewHub.Unload then pcall(G.MewHub.Unload, true) end
 if G.EzeBD and G.EzeBD.Unload then pcall(G.EzeBD.Unload) end
 if not game:IsLoaded() then game.Loaded:Wait() end
 if G.MewHubToken ~= TOKEN then return end
@@ -448,7 +448,6 @@ local THEME = {
 	yellow = Color3.fromRGB(217, 200, 78),   -- help / warning
 	red = Color3.fromRGB(238, 95, 86),       -- close dot
 	dotYellow = Color3.fromRGB(245, 189, 79),
-	dotGreen = Color3.fromRGB(97, 196, 84),
 	font = Enum.Font.RobotoMono,
 }
 
@@ -513,8 +512,9 @@ create("UIListLayout", {
 	Padding = UDim.new(0, 8),
 }, NotifHolder)
 
-local function notify(msg, duration, accent)
-	if not alive() then return end
+local function notify(msg, duration, accent, force)
+	if not force and not alive() then return end
+	if not ScreenGui or not ScreenGui.Parent then return end
 	duration = duration or 3
 	accent = accent or THEME.cyan
 
@@ -619,14 +619,15 @@ create("Frame", {
 	BorderSizePixel = 0,
 }, TitleBar)
 
--- Traffic Light Dots with smooth hover scaling
+-- Traffic Light Dots (Close + Minimize/Restore only)
 local Dots = create("Frame", {
-	Size = UDim2.new(0, 76, 1, 0),
+	Size = UDim2.new(0, 56, 1, 0),
 	Position = UDim2.new(0, 14, 0, 0),
 	BackgroundTransparency = 1,
 }, TitleBar)
 
-local function makeDot(xOffset, color, glyph, onClick)
+local function makeDot(xOffset, color, getGlyph, onClick)
+	local hovering = false
 	local btn = create("TextButton", {
 		Size = UDim2.new(0, 12, 0, 12),
 		Position = UDim2.new(0, xOffset + 6, 0.5, 0),
@@ -641,37 +642,38 @@ local function makeDot(xOffset, color, glyph, onClick)
 	addCorner(btn, 6)
 
 	btn.MouseEnter:Connect(function()
-		btn.Text = glyph
+		hovering = true
+		btn.Text = getGlyph()
 		tween(btn, TWEEN.fast, { Size = UDim2.new(0, 14, 0, 14) })
 	end)
 	btn.MouseLeave:Connect(function()
+		hovering = false
 		btn.Text = ""
 		tween(btn, TWEEN.fast, { Size = UDim2.new(0, 12, 0, 12) })
 	end)
 	if onClick then
-		btn.MouseButton1Click:Connect(onClick)
+		btn.MouseButton1Click:Connect(function()
+			onClick()
+			if hovering then
+				btn.Text = getGlyph()
+			end
+		end)
 	end
 	return btn
 end
 
-makeDot(0, THEME.red, "x", function()
+-- Red dot: Unload script with notification
+makeDot(0, THEME.red, function() return "x" end, function()
 	S.Unload()
 end)
 
-makeDot(20, THEME.dotYellow, "-", function()
+-- Yellow dot: Toggle minimize / restore cleanly
+makeDot(20, THEME.dotYellow, function() return minimized and "+" or "-" end, function()
 	minimized = not minimized
 	TitleBottomPatch.Visible = not minimized
 	tween(Main, TWEEN.spring, {
 		Size = minimized and MINI_SIZE or FULL_SIZE
 	})
-end)
-
-makeDot(40, THEME.dotGreen, "+", function()
-	if minimized then
-		minimized = false
-		TitleBottomPatch.Visible = true
-		tween(Main, TWEEN.spring, { Size = FULL_SIZE })
-	end
 end)
 
 -- Centered ~/mew Title
@@ -1846,7 +1848,10 @@ conn(UserInputService.InputBegan:Connect(function(input, gp)
 	end
 end))
 
-function S.Unload()
+local unloading = false
+function S.Unload(silent)
+	if unloading then return end
+	unloading = true
 	if G.MewHub == S then G.MewHub = nil end
 	if FX.meter ~= ownMeter then FX.meter = ownMeter end
 	if Input.poll ~= ownPoll then Input.poll = ownPoll end
@@ -1854,9 +1859,20 @@ function S.Unload()
 	if fireClass and ownFire then fireClass.Fire = ownFire end
 	setDribbleCd(false)
 	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
+
+	if silent then
+		pcall(function() ScreenGui:Destroy() end)
+		return
+	end
+
+	notify("Script unloaded.", 2.2, THEME.red, true)
 	local closeTween = tween(MainScale, TWEEN.fast, { Scale = 0.9 })
-	closeTween.Completed:Wait()
-	pcall(function() ScreenGui:Destroy() end)
+	closeTween.Completed:Connect(function()
+		if Main then Main.Visible = false end
+	end)
+	task.delay(2.4, function()
+		pcall(function() ScreenGui:Destroy() end)
+	end)
 end
 
 notify("MewHub v" .. VERSION .. " loaded [~/mew]", 4, THEME.green)
