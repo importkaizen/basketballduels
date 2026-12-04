@@ -1,4 +1,4 @@
-local VERSION = "2.1.0"
+local VERSION = "2.2.0"
 local CFG_FILE = "mewhub_cfg.json"
 local PROFILE_FILE = "mewhub_profiles.json"
 local LEGACY_CFG_FILE = "bd_hub_cfg.json"
@@ -38,7 +38,15 @@ local cfg = {
 	block = false, blockRange = 7, blockLead = 300, blockExt = false, blockExtFt = 4,
 	ankle = false, noDribbleCd = false,
 	afkWorld = false, autoClaim = false, antiAfk = false,
+	toggleKey = "RightControl",
 }
+
+local function resolveKeyCode(name)
+	if type(name) == "string" and Enum.KeyCode[name] then
+		return Enum.KeyCode[name]
+	end
+	return Enum.KeyCode.RightControl
+end
 
 local profileStore = { active = "Default", profiles = {} }
 
@@ -47,7 +55,11 @@ local function copyCfg(source)
 	for k, default in pairs(cfg) do
 		local value = source and source[k]
 		if value ~= nil and type(value) == type(default) then
-			out[k] = value
+			if k == "toggleKey" and not Enum.KeyCode[value] then
+				out[k] = default
+			else
+				out[k] = value
+			end
 		else
 			out[k] = default
 		end
@@ -569,6 +581,7 @@ local FULL_SIZE = UDim2.new(0, 730, 0, 476)
 local MINI_SIZE = UDim2.new(0, 730, 0, 38)
 local minimized = false
 local uiVisible = true
+local bindingKey = false
 
 local Main = create("Frame", {
 	Name = "Window",
@@ -579,7 +592,7 @@ local Main = create("Frame", {
 	ClipsDescendants = true,
 }, ScreenGui)
 addCorner(Main, 10)
-local MainStroke = addStroke(Main, THEME.borderGlow, 1)
+addStroke(Main, THEME.borderGlow, 1)
 
 local MainScale = create("UIScale", { Scale = 0.92 }, Main)
 tween(MainScale, TWEEN.spring, { Scale = 1 })
@@ -791,7 +804,6 @@ local ActivePill = create("Frame", {
 addCorner(ActivePill, 6)
 addStroke(ActivePill, THEME.borderGlow, 1)
 
--- Left green accent bar inside ActivePill
 create("Frame", {
 	Size = UDim2.new(0, 2, 0, 16),
 	Position = UDim2.new(0, 0, 0.5, -8),
@@ -835,7 +847,7 @@ create("Frame", {
 }, Footer)
 
 local FooterLeft = create("TextLabel", {
-	Size = UDim2.new(0.65, -14, 1, 0),
+	Size = UDim2.new(0.6, -14, 1, 0),
 	Position = UDim2.new(0, 14, 0, 0),
 	BackgroundTransparency = 1,
 	Font = THEME.font,
@@ -845,23 +857,24 @@ local FooterLeft = create("TextLabel", {
 	Text = "~ -> profile: " .. selectedProfile .. " _",
 }, Footer)
 
-create("TextLabel", {
-	Size = UDim2.new(0.35, -14, 1, 0),
-	Position = UDim2.new(0.65, 0, 0, 0),
+local FooterRight = create("TextLabel", {
+	Size = UDim2.new(0.4, -14, 1, 0),
+	Position = UDim2.new(0.6, 0, 0, 0),
 	BackgroundTransparency = 1,
 	Font = THEME.font,
 	TextSize = 11,
 	TextColor3 = THEME.muted,
 	TextXAlignment = Enum.TextXAlignment.Right,
-	Text = "[RightCtrl] toggle",
+	Text = "[" .. tostring(cfg.toggleKey) .. "] toggle",
 }, Footer)
 
--- Blinking shell cursor in footer
+-- Blinking shell cursor & dynamic keybind indicator in footer
 task.spawn(function()
 	local blink = true
 	while alive() do
 		blink = not blink
 		FooterLeft.Text = "~ -> profile: " .. tostring(selectedProfile) .. (blink and " _" or "")
+		FooterRight.Text = "[" .. tostring(cfg.toggleKey) .. "] toggle"
 		task.wait(0.5)
 	end
 end)
@@ -1253,6 +1266,100 @@ local function addSlider(sec, name, min, max, key, dec, order)
 	local control = {
 		set = function(_, v)
 			render(v, true)
+		end,
+	}
+	S.controls[key] = control
+	return control
+end
+
+local function addKeybind(sec, name, key, order)
+	local row = create("TextButton", {
+		Size = UDim2.new(1, 0, 0, 32),
+		BackgroundColor3 = THEME.cardAlt,
+		Text = "",
+		AutoButtonColor = false,
+		LayoutOrder = order or 1,
+	}, sec)
+	addCorner(row, 6)
+	local rowStroke = addStroke(row, THEME.border, 1, 0.5)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, -145, 1, 0),
+		Position = UDim2.new(0, 11, 0, 0),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = name,
+	}, row)
+
+	local badge = create("Frame", {
+		Size = UDim2.new(0, 126, 0, 22),
+		Position = UDim2.new(1, -134, 0.5, -11),
+		BackgroundColor3 = THEME.bg,
+	}, row)
+	addCorner(badge, 5)
+	local badgeStroke = addStroke(badge, THEME.borderGlow, 1)
+
+	local badgeLabel = create("TextLabel", {
+		Size = UDim2.new(1, -8, 1, 0),
+		Position = UDim2.new(0, 4, 0, 0),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 11,
+		TextColor3 = THEME.cyan,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Text = "[ " .. tostring(cfg[key]) .. " ]",
+	}, badge)
+
+	local onChange = setCfg(key)
+
+	local function render(val)
+		badgeLabel.Text = "[ " .. tostring(val) .. " ]"
+		badgeLabel.TextColor3 = THEME.cyan
+		badgeStroke.Color = THEME.borderGlow
+	end
+
+	row.MouseEnter:Connect(function()
+		tween(row, TWEEN.fast, { BackgroundColor3 = THEME.cardHover })
+		tween(rowStroke, TWEEN.fast, { Transparency = 0 })
+	end)
+
+	row.MouseLeave:Connect(function()
+		tween(row, TWEEN.fast, { BackgroundColor3 = THEME.cardAlt })
+		tween(rowStroke, TWEEN.fast, { Transparency = 0.5 })
+	end)
+
+	row.MouseButton1Click:Connect(function()
+		if bindingKey then return end
+		bindingKey = true
+		badgeLabel.Text = "[ press any key ]"
+		badgeLabel.TextColor3 = THEME.yellow
+		tween(badgeStroke, TWEEN.fast, { Color = THEME.yellow })
+
+		local captureConn
+		captureConn = UserInputService.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+			if input.KeyCode == Enum.KeyCode.Unknown then return end
+			if captureConn then captureConn:Disconnect() end
+
+			local newKeyName = input.KeyCode.Name
+			render(newKeyName)
+			onChange(newKeyName)
+			FooterRight.Text = "[" .. newKeyName .. "] toggle"
+			notify("UI toggle key set to " .. newKeyName, 2.5, THEME.green)
+
+			task.defer(function()
+				bindingKey = false
+			end)
+		end)
+		conn(captureConn)
+	end)
+
+	local control = {
+		set = function(_, v)
+			render(v)
 		end,
 	}
 	S.controls[key] = control
@@ -1714,14 +1821,16 @@ end, THEME.red, 8)
 local miscPage = createTab("misc", 6)
 local miscSec = createSection(miscPage, "Session & Shell", 1)
 addNote(miscSec, "MewHub v" .. VERSION .. " // ~/mew local shell", 1)
-addNote(miscSec, "Press RightControl to show or hide the terminal window.", 2)
+addKeybind(miscSec, "UI Toggle Keybind", "toggleKey", 2)
+addNote(miscSec, "Click the keybind badge above and press any key to rebind.", 3)
 addButton(miscSec, "Unload MewHub", function()
 	S.Unload()
-end, THEME.red, 3)
+end, THEME.red, 4)
 
--- Smooth Toggle UI visibility with RightControl
+-- Smooth Toggle UI visibility with configurable keybind
 conn(UserInputService.InputBegan:Connect(function(input, gp)
-	if not gp and input.KeyCode == Enum.KeyCode.RightControl then
+	if gp or bindingKey then return end
+	if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == resolveKeyCode(cfg.toggleKey) then
 		uiVisible = not uiVisible
 		if uiVisible then
 			Main.Visible = true
