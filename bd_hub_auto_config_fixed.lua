@@ -1,4 +1,4 @@
-local VERSION = "2.3.0"
+local VERSION = "2.4.0"
 local CFG_FILE = "mewhub_cfg.json"
 local PROFILE_FILE = "mewhub_profiles.json"
 local LEGACY_CFG_FILE = "bd_hub_cfg.json"
@@ -578,8 +578,6 @@ S.notify = notify
 
 -- Main macOS Terminal Window
 local FULL_SIZE = UDim2.new(0, 730, 0, 476)
-local MINI_SIZE = UDim2.new(0, 730, 0, 38)
-local minimized = false
 local uiVisible = true
 local bindingKey = false
 
@@ -597,6 +595,22 @@ addStroke(Main, THEME.borderGlow, 1)
 local MainScale = create("UIScale", { Scale = 0.92 }, Main)
 tween(MainScale, TWEEN.spring, { Scale = 1 })
 
+local function setUiVisible(visible)
+	if uiVisible == visible then return end
+	uiVisible = visible
+	if uiVisible then
+		Main.Visible = true
+		tween(MainScale, TWEEN.spring, { Scale = 1 })
+	else
+		local hideTween = tween(MainScale, TWEEN.fast, { Scale = 0.92 })
+		hideTween.Completed:Connect(function()
+			if not uiVisible and Main then
+				Main.Visible = false
+			end
+		end)
+	end
+end
+
 -- Title Bar
 local TitleBar = create("Frame", {
 	Name = "TitleBar",
@@ -605,7 +619,7 @@ local TitleBar = create("Frame", {
 	BorderSizePixel = 0,
 }, Main)
 
-local TitleBottomPatch = create("Frame", {
+create("Frame", {
 	Size = UDim2.new(1, 0, 0, 10),
 	Position = UDim2.new(0, 0, 1, -10),
 	BackgroundColor3 = THEME.header,
@@ -619,15 +633,14 @@ create("Frame", {
 	BorderSizePixel = 0,
 }, TitleBar)
 
--- Traffic Light Dots (Close + Minimize/Restore only)
+-- Traffic Light Dots (Close + Hide)
 local Dots = create("Frame", {
 	Size = UDim2.new(0, 56, 1, 0),
 	Position = UDim2.new(0, 14, 0, 0),
 	BackgroundTransparency = 1,
 }, TitleBar)
 
-local function makeDot(xOffset, color, getGlyph, onClick)
-	local hovering = false
+local function makeDot(xOffset, color, glyph, onClick)
 	local btn = create("TextButton", {
 		Size = UDim2.new(0, 12, 0, 12),
 		Position = UDim2.new(0, xOffset + 6, 0.5, 0),
@@ -642,38 +655,32 @@ local function makeDot(xOffset, color, getGlyph, onClick)
 	addCorner(btn, 6)
 
 	btn.MouseEnter:Connect(function()
-		hovering = true
-		btn.Text = getGlyph()
+		btn.Text = glyph
 		tween(btn, TWEEN.fast, { Size = UDim2.new(0, 14, 0, 14) })
 	end)
 	btn.MouseLeave:Connect(function()
-		hovering = false
 		btn.Text = ""
 		tween(btn, TWEEN.fast, { Size = UDim2.new(0, 12, 0, 12) })
 	end)
 	if onClick then
 		btn.MouseButton1Click:Connect(function()
+			btn.Text = ""
+			btn.Size = UDim2.new(0, 12, 0, 12)
 			onClick()
-			if hovering then
-				btn.Text = getGlyph()
-			end
 		end)
 	end
 	return btn
 end
 
 -- Red dot: Unload script with notification
-makeDot(0, THEME.red, function() return "x" end, function()
+makeDot(0, THEME.red, "x", function()
 	S.Unload()
 end)
 
--- Yellow dot: Toggle minimize / restore cleanly
-makeDot(20, THEME.dotYellow, function() return minimized and "+" or "-" end, function()
-	minimized = not minimized
-	TitleBottomPatch.Visible = not minimized
-	tween(Main, TWEEN.spring, {
-		Size = minimized and MINI_SIZE or FULL_SIZE
-	})
+-- Yellow dot: Hide UI (press toggle key to reopen)
+makeDot(20, THEME.dotYellow, "-", function()
+	setUiVisible(false)
+	notify("Hidden — press " .. tostring(cfg.toggleKey) .. " to reopen", 2.5, THEME.yellow)
 end)
 
 -- Centered ~/mew Title
@@ -1833,18 +1840,7 @@ end, THEME.red, 4)
 conn(UserInputService.InputBegan:Connect(function(input, gp)
 	if gp or bindingKey then return end
 	if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == resolveKeyCode(cfg.toggleKey) then
-		uiVisible = not uiVisible
-		if uiVisible then
-			Main.Visible = true
-			tween(MainScale, TWEEN.spring, { Scale = 1 })
-		else
-			local hideTween = tween(MainScale, TWEEN.fast, { Scale = 0.92 })
-			hideTween.Completed:Connect(function()
-				if not uiVisible and Main then
-					Main.Visible = false
-				end
-			end)
-		end
+		setUiVisible(not uiVisible)
 	end
 end))
 
