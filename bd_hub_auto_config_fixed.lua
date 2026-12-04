@@ -1,4 +1,4 @@
-local VERSION = "1.0.0"
+local VERSION = "2.1.0"
 local CFG_FILE = "mewhub_cfg.json"
 local PROFILE_FILE = "mewhub_profiles.json"
 local LEGACY_CFG_FILE = "bd_hub_cfg.json"
@@ -395,7 +395,7 @@ end)
 local qot = queue_on_teleport or queueonteleport
 if qot and not G.MewHubQueued then
 	G.MewHubQueued = true
-	pcall(qot, 'if not getgenv().MewHub then getgenv().MewHubAutoload = true local f = (isfile and isfile("mewhub.lua") and "mewhub.lua") or (isfile and isfile("bd_hub_multi_config.lua") and "bd_hub_multi_config.lua") if f then loadstring(readfile(f))() end end')
+	pcall(qot, 'if not getgenv().MewHub then getgenv().MewHubAutoload = true local f = (isfile and isfile("mewhub.lua") and "mewhub.lua") or (isfile and isfile("bd_hub_auto_config_fixed.lua") and "bd_hub_auto_config_fixed.lua") if f then loadstring(readfile(f))() end end')
 end
 
 local VirtualUser = game:GetService("VirtualUser")
@@ -414,26 +414,43 @@ local function myStats()
 end
 
 -- ============================================================================
--- CUSTOM ~/mew TERMINAL UI
+-- SLEEK ANIMATED ~/mew TERMINAL UI
 -- ============================================================================
 
 local THEME = {
-	bg = Color3.fromRGB(25, 25, 25),         -- #191919 terminal canvas
-	header = Color3.fromRGB(37, 37, 37),     -- #252525 macOS title bar
-	sidebar = Color3.fromRGB(21, 21, 21),    -- #151515 left shell rail
-	card = Color3.fromRGB(31, 31, 31),       -- #1F1F1F section block
-	cardAlt = Color3.fromRGB(38, 38, 38),    -- #262626 input / hover
-	border = Color3.fromRGB(48, 48, 48),     -- #303030 hairline border
-	text = Color3.fromRGB(224, 224, 224),    -- #E0E0E0 crisp light gray
-	muted = Color3.fromRGB(122, 122, 122),   -- #7A7A7A dimmed shell text
-	cyan = Color3.fromRGB(68, 178, 242),     -- #44B2F2 ~/mew cyan
-	green = Color3.fromRGB(92, 230, 92),     -- #5CE65C prompt arrow & active
-	yellow = Color3.fromRGB(217, 200, 78),   -- #D9C84E help / warning
-	red = Color3.fromRGB(238, 95, 86),       -- #EE5F56 close dot
+	bg = Color3.fromRGB(22, 22, 24),         -- deep matte terminal canvas
+	header = Color3.fromRGB(32, 32, 35),     -- macOS title bar
+	sidebar = Color3.fromRGB(18, 18, 20),    -- left shell rail
+	card = Color3.fromRGB(28, 28, 31),       -- section block
+	cardAlt = Color3.fromRGB(35, 35, 39),    -- control row
+	cardHover = Color3.fromRGB(43, 43, 48),  -- subtle hover lift
+	border = Color3.fromRGB(48, 48, 54),     -- hairline border
+	borderGlow = Color3.fromRGB(72, 72, 82), -- elevated border
+	text = Color3.fromRGB(232, 232, 236),    -- crisp light gray
+	textDim = Color3.fromRGB(180, 180, 188), -- inactive label
+	muted = Color3.fromRGB(115, 115, 125),   -- dimmed shell text
+	cyan = Color3.fromRGB(68, 178, 242),     -- ~/mew cyan
+	cyanDark = Color3.fromRGB(26, 48, 64),   -- subtle cyan tint
+	green = Color3.fromRGB(92, 230, 92),     -- prompt arrow & active
+	greenDark = Color3.fromRGB(24, 52, 32),  -- active pill tint
+	yellow = Color3.fromRGB(217, 200, 78),   -- help / warning
+	red = Color3.fromRGB(238, 95, 86),       -- close dot
 	dotYellow = Color3.fromRGB(245, 189, 79),
 	dotGreen = Color3.fromRGB(97, 196, 84),
 	font = Enum.Font.RobotoMono,
 }
+
+local TWEEN = {
+	fast = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+	smooth = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+	spring = TweenInfo.new(0.32, Enum.EasingStyle.Quint, Enum.EasingDirection.Out),
+}
+
+local function tween(obj, info, props)
+	local t = TweenService:Create(obj, info, props)
+	t:Play()
+	return t
+end
 
 local guiParent = (gethui and gethui()) or CoreGui
 for _, child in ipairs(guiParent:GetChildren()) do
@@ -461,19 +478,20 @@ local function addCorner(inst, px)
 	return create("UICorner", { CornerRadius = UDim.new(0, px or 8) }, inst)
 end
 
-local function addStroke(inst, color, thickness)
+local function addStroke(inst, color, thickness, transparency)
 	return create("UIStroke", {
 		Color = color or THEME.border,
 		Thickness = thickness or 1,
+		Transparency = transparency or 0,
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 	}, inst)
 end
 
--- Notification stack (bottom-right terminal toast)
+-- Notification stack (bottom-right terminal toast with slide & progress bar)
 local NotifHolder = create("Frame", {
 	Name = "Notifications",
-	Size = UDim2.new(0, 310, 1, -24),
-	Position = UDim2.new(1, -326, 0, 12),
+	Size = UDim2.new(0, 320, 1, -24),
+	Position = UDim2.new(1, -336, 0, 12),
 	BackgroundTransparency = 1,
 }, ScreenGui)
 
@@ -485,15 +503,23 @@ create("UIListLayout", {
 
 local function notify(msg, duration, accent)
 	if not alive() then return end
+	duration = duration or 3
 	accent = accent or THEME.cyan
+
+	local wrapper = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 42),
+		BackgroundTransparency = 1,
+	}, NotifHolder)
+
 	local card = create("Frame", {
-		Size = UDim2.new(1, 0, 0, 38),
+		Size = UDim2.new(1, 0, 1, 0),
+		Position = UDim2.new(0, 40, 0, 0),
 		BackgroundColor3 = THEME.header,
 		BackgroundTransparency = 1,
 		ClipsDescendants = true,
-	}, NotifHolder)
-	addCorner(card, 6)
-	local stroke = addStroke(card, THEME.border, 1)
+	}, wrapper)
+	addCorner(card, 7)
+	local stroke = addStroke(card, THEME.borderGlow, 1, 1)
 
 	create("Frame", {
 		Size = UDim2.new(0, 3, 1, 0),
@@ -502,8 +528,8 @@ local function notify(msg, duration, accent)
 	}, card)
 
 	local lbl = create("TextLabel", {
-		Size = UDim2.new(1, -20, 1, 0),
-		Position = UDim2.new(0, 12, 0, 0),
+		Size = UDim2.new(1, -22, 1, -4),
+		Position = UDim2.new(0, 13, 0, 1),
 		BackgroundTransparency = 1,
 		Font = THEME.font,
 		TextSize = 12,
@@ -514,48 +540,61 @@ local function notify(msg, duration, accent)
 		TextTransparency = 1,
 	}, card)
 
-	TweenService:Create(card, TweenInfo.new(0.18), { BackgroundTransparency = 0 }):Play()
-	TweenService:Create(lbl, TweenInfo.new(0.18), { TextTransparency = 0 }):Play()
+	local progress = create("Frame", {
+		Size = UDim2.new(1, -3, 0, 2),
+		Position = UDim2.new(0, 3, 1, -2),
+		BackgroundColor3 = accent,
+		BackgroundTransparency = 0.25,
+		BorderSizePixel = 0,
+	}, card)
 
-	task.delay(duration or 3, function()
-		if not card or not card.Parent then return end
-		local t1 = TweenService:Create(card, TweenInfo.new(0.2), { BackgroundTransparency = 1 })
-		TweenService:Create(lbl, TweenInfo.new(0.2), { TextTransparency = 1 }):Play()
-		TweenService:Create(stroke, TweenInfo.new(0.2), { Transparency = 1 }):Play()
-		t1:Play()
-		t1.Completed:Wait()
-		if card then card:Destroy() end
+	tween(card, TWEEN.spring, { Position = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 0.04 })
+	tween(stroke, TWEEN.smooth, { Transparency = 0 })
+	tween(lbl, TWEEN.smooth, { TextTransparency = 0 })
+	tween(progress, TweenInfo.new(duration, Enum.EasingStyle.Linear), { Size = UDim2.new(0, 0, 0, 2) })
+
+	task.delay(duration, function()
+		if not wrapper or not wrapper.Parent then return end
+		tween(card, TWEEN.fast, { Position = UDim2.new(0, 28, 0, 0), BackgroundTransparency = 1 })
+		tween(stroke, TWEEN.fast, { Transparency = 1 })
+		local lastTween = tween(lbl, TWEEN.fast, { TextTransparency = 1 })
+		lastTween.Completed:Wait()
+		if wrapper then wrapper:Destroy() end
 	end)
 end
 S.notify = notify
 
 -- Main macOS Terminal Window
-local FULL_SIZE = UDim2.new(0, 720, 0, 470)
-local MINI_SIZE = UDim2.new(0, 720, 0, 36)
+local FULL_SIZE = UDim2.new(0, 730, 0, 476)
+local MINI_SIZE = UDim2.new(0, 730, 0, 38)
 local minimized = false
+local uiVisible = true
 
 local Main = create("Frame", {
 	Name = "Window",
 	Size = FULL_SIZE,
-	Position = UDim2.new(0.5, -360, 0.5, -235),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	AnchorPoint = Vector2.new(0.5, 0.5),
 	BackgroundColor3 = THEME.bg,
 	ClipsDescendants = true,
 }, ScreenGui)
 addCorner(Main, 10)
-addStroke(Main, THEME.border, 1)
+local MainStroke = addStroke(Main, THEME.borderGlow, 1)
+
+local MainScale = create("UIScale", { Scale = 0.92 }, Main)
+tween(MainScale, TWEEN.spring, { Scale = 1 })
 
 -- Title Bar
 local TitleBar = create("Frame", {
 	Name = "TitleBar",
-	Size = UDim2.new(1, 0, 0, 36),
+	Size = UDim2.new(1, 0, 0, 38),
 	BackgroundColor3 = THEME.header,
 	BorderSizePixel = 0,
 }, Main)
 
--- Cover bottom rounded corners of titlebar when expanded
 local TitleBottomPatch = create("Frame", {
-	Size = UDim2.new(1, 0, 0, 8),
-	Position = UDim2.new(0, 0, 1, -8),
+	Size = UDim2.new(1, 0, 0, 10),
+	Position = UDim2.new(0, 0, 1, -10),
 	BackgroundColor3 = THEME.header,
 	BorderSizePixel = 0,
 }, TitleBar)
@@ -567,47 +606,58 @@ create("Frame", {
 	BorderSizePixel = 0,
 }, TitleBar)
 
--- Traffic Light Dots
+-- Traffic Light Dots with smooth hover scaling
 local Dots = create("Frame", {
-	Size = UDim2.new(0, 70, 1, 0),
+	Size = UDim2.new(0, 76, 1, 0),
 	Position = UDim2.new(0, 14, 0, 0),
 	BackgroundTransparency = 1,
 }, TitleBar)
 
-local function makeDot(xOffset, color, tooltipCallback)
+local function makeDot(xOffset, color, glyph, onClick)
 	local btn = create("TextButton", {
 		Size = UDim2.new(0, 12, 0, 12),
-		Position = UDim2.new(0, xOffset, 0.5, -6),
+		Position = UDim2.new(0, xOffset + 6, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
 		BackgroundColor3 = color,
+		Font = THEME.font,
+		TextSize = 9,
+		TextColor3 = Color3.fromRGB(25, 25, 25),
 		Text = "",
 		AutoButtonColor = false,
 	}, Dots)
 	addCorner(btn, 6)
-	if tooltipCallback then
-		btn.MouseButton1Click:Connect(tooltipCallback)
+
+	btn.MouseEnter:Connect(function()
+		btn.Text = glyph
+		tween(btn, TWEEN.fast, { Size = UDim2.new(0, 14, 0, 14) })
+	end)
+	btn.MouseLeave:Connect(function()
+		btn.Text = ""
+		tween(btn, TWEEN.fast, { Size = UDim2.new(0, 12, 0, 12) })
+	end)
+	if onClick then
+		btn.MouseButton1Click:Connect(onClick)
 	end
 	return btn
 end
 
-makeDot(0, THEME.red, function()
+makeDot(0, THEME.red, "x", function()
 	S.Unload()
 end)
 
-makeDot(20, THEME.dotYellow, function()
+makeDot(20, THEME.dotYellow, "-", function()
 	minimized = not minimized
 	TitleBottomPatch.Visible = not minimized
-	TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+	tween(Main, TWEEN.spring, {
 		Size = minimized and MINI_SIZE or FULL_SIZE
-	}):Play()
+	})
 end)
 
-makeDot(40, THEME.dotGreen, function()
+makeDot(40, THEME.dotGreen, "+", function()
 	if minimized then
 		minimized = false
 		TitleBottomPatch.Visible = true
-		TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-			Size = FULL_SIZE
-		}):Play()
+		tween(Main, TWEEN.spring, { Size = FULL_SIZE })
 	end
 end)
 
@@ -634,7 +684,7 @@ create("TextLabel", {
 	Text = "[ local shell ]",
 }, TitleBar)
 
--- Dragging support on TitleBar
+-- Smooth Dragging on TitleBar
 do
 	local dragging, dragInput, dragStart, startPos
 	TitleBar.InputBegan:Connect(function(input)
@@ -665,15 +715,15 @@ end
 -- Body Container
 local Body = create("Frame", {
 	Name = "Body",
-	Size = UDim2.new(1, 0, 1, -36),
-	Position = UDim2.new(0, 0, 0, 36),
+	Size = UDim2.new(1, 0, 1, -38),
+	Position = UDim2.new(0, 0, 0, 38),
 	BackgroundTransparency = 1,
 }, Main)
 
 -- Left Sidebar (Shell Directory)
 local Sidebar = create("Frame", {
 	Name = "Sidebar",
-	Size = UDim2.new(0, 168, 1, -28),
+	Size = UDim2.new(0, 174, 1, -28),
 	BackgroundColor3 = THEME.sidebar,
 	BorderSizePixel = 0,
 }, Body)
@@ -685,9 +735,9 @@ create("Frame", {
 	BorderSizePixel = 0,
 }, Sidebar)
 
--- ASCII / Terminal Brand Header in Sidebar
+-- Brand Header in Sidebar
 local BrandBox = create("Frame", {
-	Size = UDim2.new(1, 0, 0, 72),
+	Size = UDim2.new(1, 0, 0, 74),
 	BackgroundTransparency = 1,
 }, Sidebar)
 
@@ -715,20 +765,45 @@ create("TextLabel", {
 
 create("TextLabel", {
 	Size = UDim2.new(1, -24, 0, 14),
-	Position = UDim2.new(0, 14, 0, 54),
+	Position = UDim2.new(0, 14, 0, 55),
 	BackgroundTransparency = 1,
 	Font = THEME.font,
 	TextSize = 10,
 	TextColor3 = THEME.muted,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "+-- modules -------",
+	Text = "+-- modules --------",
 }, BrandBox)
 
-local TabList = create("Frame", {
-	Size = UDim2.new(1, -16, 1, -82),
-	Position = UDim2.new(0, 8, 0, 76),
+local TabContainer = create("Frame", {
+	Size = UDim2.new(1, -16, 1, -84),
+	Position = UDim2.new(0, 8, 0, 78),
 	BackgroundTransparency = 1,
 }, Sidebar)
+
+-- Sliding Active Tab Highlight Pill
+local ActivePill = create("Frame", {
+	Name = "ActivePill",
+	Size = UDim2.new(1, 0, 0, 32),
+	Position = UDim2.new(0, 0, 0, 0),
+	BackgroundColor3 = THEME.cardAlt,
+	ZIndex = 1,
+}, TabContainer)
+addCorner(ActivePill, 6)
+addStroke(ActivePill, THEME.borderGlow, 1)
+
+-- Left green accent bar inside ActivePill
+create("Frame", {
+	Size = UDim2.new(0, 2, 0, 16),
+	Position = UDim2.new(0, 0, 0.5, -8),
+	BackgroundColor3 = THEME.green,
+	BorderSizePixel = 0,
+}, ActivePill)
+
+local TabList = create("Frame", {
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundTransparency = 1,
+	ZIndex = 2,
+}, TabContainer)
 
 create("UIListLayout", {
 	Padding = UDim.new(0, 4),
@@ -738,12 +813,13 @@ create("UIListLayout", {
 -- Right Content Viewport
 local ContentArea = create("Frame", {
 	Name = "ContentArea",
-	Size = UDim2.new(1, -168, 1, -28),
-	Position = UDim2.new(0, 168, 0, 0),
+	Size = UDim2.new(1, -174, 1, -28),
+	Position = UDim2.new(0, 174, 0, 0),
 	BackgroundTransparency = 1,
+	ClipsDescendants = true,
 }, Body)
 
--- Bottom Shell Status Bar (--- shell ---)
+-- Bottom Shell Status Bar
 local Footer = create("Frame", {
 	Name = "Footer",
 	Size = UDim2.new(1, 0, 0, 28),
@@ -766,7 +842,7 @@ local FooterLeft = create("TextLabel", {
 	TextSize = 11,
 	TextColor3 = THEME.muted,
 	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "~ -> profile: " .. selectedProfile,
+	Text = "~ -> profile: " .. selectedProfile .. " _",
 }, Footer)
 
 create("TextLabel", {
@@ -780,15 +856,18 @@ create("TextLabel", {
 	Text = "[RightCtrl] toggle",
 }, Footer)
 
+-- Blinking shell cursor in footer
 task.spawn(function()
+	local blink = true
 	while alive() do
-		FooterLeft.Text = "~ -> profile: " .. tostring(selectedProfile)
-		task.wait(0.3)
+		blink = not blink
+		FooterLeft.Text = "~ -> profile: " .. tostring(selectedProfile) .. (blink and " _" or "")
+		task.wait(0.5)
 	end
 end)
 
 -- ============================================================================
--- UI COMPONENT BUILDERS
+-- SLEEK UI COMPONENT BUILDERS
 -- ============================================================================
 
 local tabs = {}
@@ -797,43 +876,45 @@ local activeTab = nil
 local function createTab(name, order)
 	local btn = create("TextButton", {
 		Name = name,
-		Size = UDim2.new(1, 0, 0, 30),
-		BackgroundColor3 = THEME.cardAlt,
+		Size = UDim2.new(1, 0, 0, 32),
 		BackgroundTransparency = 1,
 		Text = "",
 		AutoButtonColor = false,
 		LayoutOrder = order,
+		ZIndex = 2,
 	}, TabList)
-	addCorner(btn, 6)
 
 	local arrow = create("TextLabel", {
 		Size = UDim2.new(0, 18, 1, 0),
-		Position = UDim2.new(0, 8, 0, 0),
+		Position = UDim2.new(0, 10, 0, 0),
 		BackgroundTransparency = 1,
 		Font = THEME.font,
 		TextSize = 12,
-		TextColor3 = THEME.green,
+		TextColor3 = THEME.cyan,
 		Text = "~",
+		ZIndex = 2,
 	}, btn)
 
 	local label = create("TextLabel", {
-		Size = UDim2.new(1, -30, 1, 0),
-		Position = UDim2.new(0, 26, 0, 0),
+		Size = UDim2.new(1, -32, 1, 0),
+		Position = UDim2.new(0, 28, 0, 0),
 		BackgroundTransparency = 1,
 		Font = THEME.font,
 		TextSize = 12,
 		TextColor3 = THEME.muted,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = name,
+		ZIndex = 2,
 	}, btn)
 
 	local page = create("ScrollingFrame", {
 		Name = name .. "_Page",
 		Size = UDim2.new(1, 0, 1, 0),
+		Position = UDim2.new(0, 0, 0, 0),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 3,
-		ScrollBarImageColor3 = THEME.border,
+		ScrollBarImageColor3 = THEME.borderGlow,
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		Visible = false,
@@ -851,24 +932,57 @@ local function createTab(name, order)
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, page)
 
-	local tabObj = { btn = btn, arrow = arrow, label = label, page = page }
+	local tabObj = { btn = btn, arrow = arrow, label = label, page = page, order = order }
 	tabs[name] = tabObj
 
-	local function selectTab()
+	btn.MouseEnter:Connect(function()
+		if activeTab ~= name then
+			tween(label, TWEEN.fast, { TextColor3 = THEME.textDim })
+		end
+	end)
+
+	btn.MouseLeave:Connect(function()
+		if activeTab ~= name then
+			tween(label, TWEEN.fast, { TextColor3 = THEME.muted })
+		end
+	end)
+
+	local function selectTab(instant)
+		if activeTab == name and not instant then return end
 		activeTab = name
+		local targetY = (order - 1) * 36
+		if instant then
+			ActivePill.Position = UDim2.new(0, 0, 0, targetY)
+		else
+			tween(ActivePill, TWEEN.spring, { Position = UDim2.new(0, 0, 0, targetY) })
+		end
+
 		for tName, t in pairs(tabs) do
 			local isSel = (tName == name)
-			t.page.Visible = isSel
-			t.btn.BackgroundTransparency = isSel and 0 or 1
-			t.label.TextColor3 = isSel and THEME.text or THEME.muted
-			t.arrow.Text = isSel and "->" or "~"
-			t.arrow.TextColor3 = isSel and THEME.green or THEME.cyan
+			if isSel then
+				t.page.Visible = true
+				if not instant then
+					t.page.Position = UDim2.new(0, 14, 0, 0)
+					tween(t.page, TWEEN.smooth, { Position = UDim2.new(0, 0, 0, 0) })
+				end
+				t.arrow.Text = "->"
+				tween(t.label, TWEEN.fast, { TextColor3 = THEME.text })
+				tween(t.arrow, TWEEN.fast, { TextColor3 = THEME.green })
+			else
+				t.page.Visible = false
+				t.arrow.Text = "~"
+				tween(t.label, TWEEN.fast, { TextColor3 = THEME.muted })
+				tween(t.arrow, TWEEN.fast, { TextColor3 = THEME.cyan })
+			end
 		end
 	end
 
-	btn.MouseButton1Click:Connect(selectTab)
+	btn.MouseButton1Click:Connect(function()
+		selectTab(false)
+	end)
+
 	if not activeTab then
-		selectTab()
+		selectTab(true)
 	end
 
 	return page
@@ -886,7 +1000,7 @@ local function createSection(page, title, order)
 	addStroke(box, THEME.border, 1)
 
 	create("UIPadding", {
-		PaddingTop = UDim.new(0, 10),
+		PaddingTop = UDim.new(0, 11),
 		PaddingBottom = UDim.new(0, 12),
 		PaddingLeft = UDim.new(0, 12),
 		PaddingRight = UDim.new(0, 12),
@@ -922,28 +1036,29 @@ end
 
 local function addToggle(sec, name, key, order)
 	local row = create("TextButton", {
-		Size = UDim2.new(1, 0, 0, 28),
+		Size = UDim2.new(1, 0, 0, 30),
 		BackgroundColor3 = THEME.cardAlt,
 		Text = "",
 		AutoButtonColor = false,
 		LayoutOrder = order or 1,
 	}, sec)
 	addCorner(row, 6)
+	local rowStroke = addStroke(row, THEME.border, 1, 0.5)
 
 	local label = create("TextLabel", {
 		Size = UDim2.new(1, -64, 1, 0),
-		Position = UDim2.new(0, 10, 0, 0),
+		Position = UDim2.new(0, 11, 0, 0),
 		BackgroundTransparency = 1,
 		Font = THEME.font,
 		TextSize = 12,
-		TextColor3 = THEME.text,
+		TextColor3 = THEME.textDim,
 		TextXAlignment = Enum.TextXAlignment.Left,
 		Text = name,
 	}, row)
 
 	local pill = create("Frame", {
-		Size = UDim2.new(0, 36, 0, 18),
-		Position = UDim2.new(1, -46, 0.5, -9),
+		Size = UDim2.new(0, 38, 0, 18),
+		Position = UDim2.new(1, -48, 0.5, -9),
 		BackgroundColor3 = THEME.bg,
 	}, row)
 	addCorner(pill, 9)
@@ -959,18 +1074,35 @@ local function addToggle(sec, name, key, order)
 	local state = cfg[key] == true
 	local onChange = setCfg(key)
 
+	row.MouseEnter:Connect(function()
+		tween(row, TWEEN.fast, { BackgroundColor3 = THEME.cardHover })
+		tween(rowStroke, TWEEN.fast, { Transparency = 0 })
+	end)
+
+	row.MouseLeave:Connect(function()
+		tween(row, TWEEN.fast, { BackgroundColor3 = THEME.cardAlt })
+		tween(rowStroke, TWEEN.fast, { Transparency = 0.5 })
+	end)
+
 	local function render(val, instant)
 		state = val == true
-		local targetPos = state and UDim2.new(0, 21, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
+		local targetPos = state and UDim2.new(0, 23, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
 		local targetKnob = state and THEME.green or THEME.muted
+		local targetPillBg = state and THEME.greenDark or THEME.bg
 		local targetBorder = state and THEME.green or THEME.border
-		pillStroke.Color = targetBorder
-		label.TextColor3 = state and THEME.text or Color3.fromRGB(185, 185, 185)
+		local targetText = state and THEME.text or THEME.textDim
+
 		if instant then
 			knob.Position = targetPos
 			knob.BackgroundColor3 = targetKnob
+			pill.BackgroundColor3 = targetPillBg
+			pillStroke.Color = targetBorder
+			label.TextColor3 = targetText
 		else
-			TweenService:Create(knob, TweenInfo.new(0.14), { Position = targetPos, BackgroundColor3 = targetKnob }):Play()
+			tween(knob, TWEEN.spring, { Position = targetPos, BackgroundColor3 = targetKnob })
+			tween(pill, TWEEN.fast, { BackgroundColor3 = targetPillBg })
+			tween(pillStroke, TWEEN.fast, { Color = targetBorder })
+			tween(label, TWEEN.fast, { TextColor3 = targetText })
 		end
 	end
 
@@ -984,7 +1116,7 @@ local function addToggle(sec, name, key, order)
 
 	local control = {
 		set = function(_, v)
-			render(v, true)
+			render(v, false)
 		end,
 	}
 	S.controls[key] = control
@@ -996,15 +1128,16 @@ local function addSlider(sec, name, min, max, key, dec, order)
 	local mult = 10 ^ dec
 
 	local holder = create("Frame", {
-		Size = UDim2.new(1, 0, 0, 44),
+		Size = UDim2.new(1, 0, 0, 46),
 		BackgroundColor3 = THEME.cardAlt,
 		LayoutOrder = order or 1,
 	}, sec)
 	addCorner(holder, 6)
+	local holderStroke = addStroke(holder, THEME.border, 1, 0.5)
 
 	create("TextLabel", {
 		Size = UDim2.new(1, -80, 0, 20),
-		Position = UDim2.new(0, 10, 0, 4),
+		Position = UDim2.new(0, 11, 0, 5),
 		BackgroundTransparency = 1,
 		Font = THEME.font,
 		TextSize = 12,
@@ -1015,7 +1148,7 @@ local function addSlider(sec, name, min, max, key, dec, order)
 
 	local valLabel = create("TextLabel", {
 		Size = UDim2.new(0, 70, 0, 20),
-		Position = UDim2.new(1, -80, 0, 4),
+		Position = UDim2.new(1, -81, 0, 5),
 		BackgroundTransparency = 1,
 		Font = THEME.font,
 		TextSize = 12,
@@ -1025,8 +1158,8 @@ local function addSlider(sec, name, min, max, key, dec, order)
 	}, holder)
 
 	local track = create("TextButton", {
-		Size = UDim2.new(1, -20, 0, 6),
-		Position = UDim2.new(0, 10, 0, 30),
+		Size = UDim2.new(1, -22, 0, 6),
+		Position = UDim2.new(0, 11, 0, 31),
 		BackgroundColor3 = THEME.bg,
 		Text = "",
 		AutoButtonColor = false,
@@ -1040,6 +1173,15 @@ local function addSlider(sec, name, min, max, key, dec, order)
 	}, track)
 	addCorner(fill, 3)
 
+	local thumb = create("Frame", {
+		Size = UDim2.new(0, 10, 0, 10),
+		Position = UDim2.new(1, 0, 0.5, 0),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = THEME.text,
+	}, fill)
+	addCorner(thumb, 5)
+	addStroke(thumb, THEME.cyan, 1.5)
+
 	local onChange = setCfg(key)
 
 	local function formatNum(n)
@@ -1049,28 +1191,46 @@ local function addSlider(sec, name, min, max, key, dec, order)
 		return string.format("%." .. dec .. "f", n)
 	end
 
-	local function render(val)
+	local function render(val, smooth)
 		val = math.clamp(val, min, max)
 		val = math.floor(val * mult + 0.5) / mult
-		local alpha = (val - min) / (max - min)
-		fill.Size = UDim2.new(math.clamp(alpha, 0, 1), 0, 1, 0)
+		local alpha = math.clamp((val - min) / (max - min), 0, 1)
 		valLabel.Text = formatNum(val)
+		if smooth then
+			tween(fill, TWEEN.smooth, { Size = UDim2.new(alpha, 0, 1, 0) })
+		else
+			fill.Size = UDim2.new(alpha, 0, 1, 0)
+		end
 		return val
 	end
 
-	render(cfg[key] or min)
+	render(cfg[key] or min, false)
 
 	local dragging = false
 	local function updateFromInput(input)
 		local rel = math.clamp((input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
 		local raw = min + (max - min) * rel
-		local snapped = render(raw)
+		local snapped = render(raw, false)
 		onChange(snapped)
 	end
+
+	holder.MouseEnter:Connect(function()
+		tween(holder, TWEEN.fast, { BackgroundColor3 = THEME.cardHover })
+		tween(holderStroke, TWEEN.fast, { Transparency = 0 })
+	end)
+
+	holder.MouseLeave:Connect(function()
+		if not dragging then
+			tween(holder, TWEEN.fast, { BackgroundColor3 = THEME.cardAlt })
+			tween(holderStroke, TWEEN.fast, { Transparency = 0.5 })
+		end
+	end)
 
 	track.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			dragging = true
+			tween(thumb, TWEEN.fast, { Size = UDim2.new(0, 14, 0, 14) })
+			tween(holderStroke, TWEEN.fast, { Color = THEME.cyan, Transparency = 0 })
 			updateFromInput(input)
 		end
 	end)
@@ -1082,14 +1242,17 @@ local function addSlider(sec, name, min, max, key, dec, order)
 	end))
 
 	conn(UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 			dragging = false
+			tween(thumb, TWEEN.fast, { Size = UDim2.new(0, 10, 0, 10) })
+			tween(holderStroke, TWEEN.fast, { Color = THEME.border, Transparency = 0.5 })
+			tween(holder, TWEEN.fast, { BackgroundColor3 = THEME.cardAlt })
 		end
 	end))
 
 	local control = {
 		set = function(_, v)
-			render(v)
+			render(v, true)
 		end,
 	}
 	S.controls[key] = control
@@ -1133,12 +1296,13 @@ local function addLiveStat(sec, getText, order)
 end
 
 local function addButton(sec, text, callback, accentColor, order)
+	accentColor = accentColor or THEME.cyan
 	local btn = create("TextButton", {
 		Size = UDim2.new(1, 0, 0, 30),
 		BackgroundColor3 = THEME.cardAlt,
 		Font = THEME.font,
 		TextSize = 12,
-		TextColor3 = accentColor or THEME.cyan,
+		TextColor3 = accentColor,
 		Text = "[ " .. text .. " ]",
 		AutoButtonColor = false,
 		LayoutOrder = order or 1,
@@ -1147,10 +1311,18 @@ local function addButton(sec, text, callback, accentColor, order)
 	local stroke = addStroke(btn, THEME.border, 1)
 
 	btn.MouseEnter:Connect(function()
-		stroke.Color = accentColor or THEME.cyan
+		tween(btn, TWEEN.fast, { BackgroundColor3 = THEME.cardHover })
+		tween(stroke, TWEEN.fast, { Color = accentColor })
 	end)
 	btn.MouseLeave:Connect(function()
-		stroke.Color = THEME.border
+		tween(btn, TWEEN.fast, { BackgroundColor3 = THEME.cardAlt })
+		tween(stroke, TWEEN.fast, { Color = THEME.border })
+	end)
+	btn.MouseButton1Down:Connect(function()
+		tween(btn, TWEEN.fast, { BackgroundColor3 = THEME.bg })
+	end)
+	btn.MouseButton1Up:Connect(function()
+		tween(btn, TWEEN.fast, { BackgroundColor3 = THEME.cardHover })
 	end)
 	btn.MouseButton1Click:Connect(function()
 		if callback then callback() end
@@ -1181,10 +1353,10 @@ local function addTextbox(sec, placeholder, onChanged, order)
 	}, box)
 
 	box.Focused:Connect(function()
-		stroke.Color = THEME.cyan
+		tween(stroke, TWEEN.fast, { Color = THEME.cyan })
 	end)
 	box.FocusLost:Connect(function()
-		stroke.Color = THEME.border
+		tween(stroke, TWEEN.fast, { Color = THEME.border })
 	end)
 	box:GetPropertyChangedSignal("Text"):Connect(function()
 		if onChanged then onChanged(box.Text) end
@@ -1290,7 +1462,7 @@ local function validProfileName(name)
 	return name
 end
 
--- Custom Dropdown inside Profile Manager
+-- Custom Animated Dropdown inside Profile Manager
 local dropOpen = false
 local dropHeader = create("TextButton", {
 	Size = UDim2.new(1, 0, 0, 30),
@@ -1325,8 +1497,8 @@ local dropArrow = create("TextLabel", {
 
 local dropListFrame = create("Frame", {
 	Size = UDim2.new(1, 0, 0, 0),
-	AutomaticSize = Enum.AutomaticSize.Y,
 	BackgroundColor3 = THEME.bg,
+	ClipsDescendants = true,
 	Visible = false,
 	LayoutOrder = 2,
 }, cfgMgrSec)
@@ -1345,6 +1517,37 @@ create("UIListLayout", {
 	SortOrder = Enum.SortOrder.LayoutOrder,
 }, dropListFrame)
 
+local function getDropTargetHeight(count)
+	return (count * 26) + (math.max(count - 1, 0) * 3) + 8
+end
+
+local function toggleDropdown(forceState)
+	if forceState ~= nil then
+		dropOpen = forceState
+	else
+		dropOpen = not dropOpen
+	end
+
+	local count = #getProfileNames()
+	local targetH = getDropTargetHeight(count)
+
+	if dropOpen then
+		dropListFrame.Visible = true
+		tween(dropListFrame, TWEEN.spring, { Size = UDim2.new(1, 0, 0, targetH) })
+		tween(dropArrow, TWEEN.fast, { Rotation = 180, TextColor3 = THEME.cyan })
+		tween(dropStroke, TWEEN.fast, { Color = THEME.cyan })
+	else
+		tween(dropArrow, TWEEN.fast, { Rotation = 0, TextColor3 = THEME.muted })
+		tween(dropStroke, TWEEN.fast, { Color = THEME.border })
+		local closeTween = tween(dropListFrame, TWEEN.fast, { Size = UDim2.new(1, 0, 0, 0) })
+		closeTween.Completed:Connect(function()
+			if not dropOpen and dropListFrame then
+				dropListFrame.Visible = false
+			end
+		end)
+	end
+end
+
 local function refreshProfileList(preferred)
 	local names = getProfileNames()
 	if preferred and table.find(names, preferred) then
@@ -1357,36 +1560,45 @@ local function refreshProfileList(preferred)
 	end
 
 	for idx, name in ipairs(names) do
+		local isSelected = (name == selectedProfile)
 		local itemBtn = create("TextButton", {
 			Size = UDim2.new(1, 0, 0, 26),
-			BackgroundColor3 = (name == selectedProfile) and THEME.cardAlt or THEME.bg,
+			BackgroundColor3 = isSelected and THEME.cardAlt or THEME.bg,
 			Font = THEME.font,
 			TextSize = 12,
-			TextColor3 = (name == selectedProfile) and THEME.green or THEME.text,
+			TextColor3 = isSelected and THEME.green or THEME.text,
 			TextXAlignment = Enum.TextXAlignment.Left,
-			Text = (name == selectedProfile and "  -> " or "     ") .. name,
+			Text = (isSelected and "  -> " or "     ") .. name,
 			AutoButtonColor = false,
 			LayoutOrder = idx,
 		}, dropListFrame)
 		addCorner(itemBtn, 4)
 
+		itemBtn.MouseEnter:Connect(function()
+			if not isSelected then
+				tween(itemBtn, TWEEN.fast, { BackgroundColor3 = THEME.cardHover })
+			end
+		end)
+		itemBtn.MouseLeave:Connect(function()
+			if not isSelected then
+				tween(itemBtn, TWEEN.fast, { BackgroundColor3 = THEME.bg })
+			end
+		end)
+
 		itemBtn.MouseButton1Click:Connect(function()
 			selectedProfile = name
-			dropOpen = false
-			dropListFrame.Visible = false
-			dropArrow.Text = "v"
-			dropStroke.Color = THEME.border
 			refreshProfileList(name)
+			toggleDropdown(false)
 		end)
+	end
+
+	if dropOpen then
+		tween(dropListFrame, TWEEN.spring, { Size = UDim2.new(1, 0, 0, getDropTargetHeight(#names)) })
 	end
 end
 
 dropHeader.MouseButton1Click:Connect(function()
-	dropOpen = not dropOpen
-	dropListFrame.Visible = dropOpen
-	dropArrow.Text = dropOpen and "^" or "v"
-	dropStroke.Color = dropOpen and THEME.cyan or THEME.border
-	if dropOpen then refreshProfileList(selectedProfile) end
+	toggleDropdown()
 end)
 
 refreshProfileList(selectedProfile)
@@ -1507,10 +1719,21 @@ addButton(miscSec, "Unload MewHub", function()
 	S.Unload()
 end, THEME.red, 3)
 
--- Toggle UI visibility with RightControl
+-- Smooth Toggle UI visibility with RightControl
 conn(UserInputService.InputBegan:Connect(function(input, gp)
 	if not gp and input.KeyCode == Enum.KeyCode.RightControl then
-		ScreenGui.Enabled = not ScreenGui.Enabled
+		uiVisible = not uiVisible
+		if uiVisible then
+			Main.Visible = true
+			tween(MainScale, TWEEN.spring, { Scale = 1 })
+		else
+			local hideTween = tween(MainScale, TWEEN.fast, { Scale = 0.92 })
+			hideTween.Completed:Connect(function()
+				if not uiVisible and Main then
+					Main.Visible = false
+				end
+			end)
+		end
 	end
 end))
 
@@ -1522,7 +1745,9 @@ function S.Unload()
 	if fireClass and ownFire then fireClass.Fire = ownFire end
 	setDribbleCd(false)
 	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
+	local closeTween = tween(MainScale, TWEEN.fast, { Scale = 0.9 })
+	closeTween.Completed:Wait()
 	pcall(function() ScreenGui:Destroy() end)
 end
 
-notify("MewHub loaded [~/mew] - RightControl to toggle", 4, THEME.green)
+notify("MewHub v" .. VERSION .. " loaded [~/mew]", 4, THEME.green)
