@@ -1,4 +1,4 @@
-local VERSION = "1.2.0"
+local VERSION = "1.2.1"
 local CFG_FILE = "bd_hub_cfg.json"
 
 local G = getgenv()
@@ -33,7 +33,6 @@ local cfg = {
 	ankle = false, noDribbleCd = false,
 	afkWorld = false, autoClaim = false, antiAfk = false,
 }
-local TOGGLES = { "green", "noContest", "steal", "stealExt", "block", "blockExt", "ankle", "noDribbleCd", "afkWorld", "autoClaim", "antiAfk" }
 local PROFILE_FILE = "bd_hub_profiles.json"
 local profileStore = { active = "Default", profiles = {} }
 
@@ -50,20 +49,48 @@ local function copyCfg(source)
 	return out
 end
 
-pcall(function()
-	local decoded = Http:JSONDecode(readfile(PROFILE_FILE))
-	if type(decoded) == "table" and type(decoded.profiles) == "table" then
-		profileStore = decoded
+local function safeRead(path)
+	if type(readfile) ~= "function" then return nil end
+	if type(isfile) == "function" and not isfile(path) then return nil end
+	local ok, data = pcall(readfile, path)
+	return ok and data or nil
+end
+
+local function safeWrite(path, content)
+	if type(writefile) ~= "function" then
+		return false, "Executor does not support writefile"
 	end
-end)
+	local ok, err = pcall(writefile, path, content)
+	return ok, err
+end
+
+do
+	local raw = safeRead(PROFILE_FILE)
+	if raw then
+		local ok, decoded = pcall(function() return Http:JSONDecode(raw) end)
+		if ok and type(decoded) == "table" and type(decoded.profiles) == "table" then
+			profileStore = decoded
+		end
+	end
+end
 
 -- Migrate the previous single-config file into a Default profile when needed.
 if not next(profileStore.profiles) then
 	local legacy = {}
-	pcall(function()
-		legacy = Http:JSONDecode(readfile(CFG_FILE))
-	end)
+	local rawLegacy = safeRead(CFG_FILE)
+	if rawLegacy then
+		pcall(function() legacy = Http:JSONDecode(rawLegacy) end)
+	end
 	profileStore.profiles.Default = copyCfg(legacy)
+end
+
+-- Sanitize all loaded profiles so missing keys get defaults
+for k, v in pairs(profileStore.profiles) do
+	if type(v) == "table" then
+		profileStore.profiles[k] = copyCfg(v)
+	else
+		profileStore.profiles[k] = nil
+	end
 end
 
 local selectedProfile = profileStore.active
@@ -77,19 +104,24 @@ end
 profileStore.active = selectedProfile
 cfg = copyCfg(profileStore.profiles[selectedProfile])
 
-local function saveCfg()
-	profileStore.profiles[selectedProfile] = copyCfg(cfg)
-	profileStore.active = selectedProfile
-	pcall(function()
-		writefile(CFG_FILE, Http:JSONEncode(cfg))
-		writefile(PROFILE_FILE, Http:JSONEncode(profileStore))
-	end)
-end
-
-saveCfg()
-
 local S = { conns = {}, last = "No shot yet", shots = 0, cfg = cfg, hist = {}, controls = {}, loadingConfig = false }
 G.EzeBD = S
+
+local function saveCfg(notifyOnFail)
+	profileStore.profiles[selectedProfile] = copyCfg(cfg)
+	profileStore.active = selectedProfile
+	safeWrite(CFG_FILE, Http:JSONEncode(cfg))
+	local ok, err = safeWrite(PROFILE_FILE, Http:JSONEncode(profileStore))
+	if not ok and notifyOnFail and S.lib then
+		pcall(function()
+			S.lib:create_notification({ name = "Save failed: " .. tostring(err), duration = 4 })
+		end)
+	end
+	return ok
+end
+
+saveCfg(false)
+
 local function alive() return G.EzeBD == S end
 local function conn(c) table.insert(S.conns, c) return c end
 
@@ -370,20 +402,24 @@ local function setCfg(key)
 	return function(v)
 		if cfg[key] ~= v then
 			cfg[key] = v
-			if not S.loadingConfig then saveCfg() end
+			if not S.loadingConfig then saveCfg(true) end
 		end
 	end
 end
+
+-- NoSave = true prevents eze_ui from overwriting our profile system on load
 local function toggle(sec, name, key)
-	local control = sec:Toggle({ name = name, default = cfg[key], Callback = setCfg(key) })
+	local control = sec:Toggle({ name = name, default = cfg[key], NoSave = true, Callback = setCfg(key) })
 	S.controls[key] = control
 	return control
 end
+
 local function slider(sec, name, min, max, key, dec)
-	local control = sec:Slider({ name = name, min = min, max = max, default = cfg[key], decimals = dec or 0, Callback = setCfg(key) })
+	local control = sec:Slider({ name = name, min = min, max = max, default = cfg[key], decimals = dec or 0, NoSave = true, Callback = setCfg(key) })
 	S.controls[key] = control
 	return control
 end
+
 local function liveLabel(sec, getText)
 	local l = sec:Label({ name = getText() })
 	task.spawn(function()
@@ -393,6 +429,7 @@ local function liveLabel(sec, getText)
 		end
 	end)
 end
+
 local function myStats()
 	local s, me = S.state, S.me
 	local st = s and me and type(s.stats) == "table" and s.stats[me.team]
@@ -483,36 +520,41 @@ local function validProfileName(name)
 	return name
 end
 
+local function setControlValue(control, value)
+	if not control then return end
+	if type(control) == "table" then
+		for _, fn in ipairs({ "set", "Set", "SetValue", "set_value" }) do
+			if type(control[fn]) == "function" then
+				pcall(control[fn], control, value)
+				return
+			end
+		end
+	elseif type(control) == "function" then
+		pcall(control, value)
+	end
+end
+
 local function refreshProfileList(preferred)
 	local names = getProfileNames()
-	if not profileDropdown then return end
-
-	pcall(function()
-		if type(profileDropdown.set_items) == "function" then
-			profileDropdown:set_items(names)
-		elseif type(profileDropdown.Refresh) == "function" then
-			profileDropdown:Refresh(names)
-		elseif type(profileDropdown.SetOptions) == "function" then
-			profileDropdown:SetOptions(names)
-		end
-	end)
-
 	if preferred and table.find(names, preferred) then
 		selectedProfile = preferred
-		pcall(function()
-			if type(profileDropdown.set) == "function" then
-				profileDropdown:set(preferred)
-			elseif type(profileDropdown.Set) == "function" then
-				profileDropdown:Set(preferred)
-			end
-		end)
 	end
+	if not profileDropdown or type(profileDropdown) ~= "table" then return end
+
+	for _, fn in ipairs({ "set_items", "SetItems", "set_options", "SetOptions", "Refresh", "refresh" }) do
+		if type(profileDropdown[fn]) == "function" then
+			pcall(profileDropdown[fn], profileDropdown, names)
+			break
+		end
+	end
+
+	setControlValue(profileDropdown, selectedProfile)
 end
 
 local function applyProfile(name)
 	local data = profileStore.profiles[name]
 	if type(data) ~= "table" then
-		Library:create_notification({ name = "Profile not found", duration = 3 })
+		Library:create_notification({ name = "Profile not found: " .. tostring(name), duration = 3 })
 		return
 	end
 
@@ -521,22 +563,14 @@ local function applyProfile(name)
 	S.loadingConfig = true
 	for key, default in pairs(cfg) do
 		local value = data[key]
-		if value ~= nil and type(value) == type(default) then
-			cfg[key] = value
-			local control = S.controls[key]
-			if control then
-				pcall(function()
-					if type(control.set) == "function" then
-						control:set(value)
-					elseif type(control.Set) == "function" then
-						control:Set(value)
-					end
-				end)
-			end
+		if value == nil or type(value) ~= type(default) then
+			value = default
 		end
+		cfg[key] = value
+		setControlValue(S.controls[key], value)
 	end
 	S.loadingConfig = false
-	saveCfg()
+	saveCfg(true)
 	Library:create_notification({ name = "Loaded profile: " .. name, duration = 3 })
 end
 
@@ -544,8 +578,12 @@ profileDropdown = configSection:Dropdown({
 	name = "Select Profile",
 	items = getProfileNames(),
 	default = selectedProfile,
-	Callback = function(name)
-		selectedProfile = name
+	NoSave = true,
+	Callback = function(val)
+		local name = type(val) == "table" and (val[1] or val.name or val.value) or val
+		if type(name) == "string" and profileStore.profiles[name] then
+			selectedProfile = name
+		end
 	end
 })
 
@@ -571,9 +609,10 @@ configSection:Button({ name = "Save as New Profile", Callback = function()
 	profileStore.profiles[name] = copyCfg(cfg)
 	selectedProfile = name
 	profileStore.active = name
-	saveCfg()
-	refreshProfileList(name)
-	Library:create_notification({ name = "Created profile: " .. name, duration = 3 })
+	if saveCfg(true) then
+		refreshProfileList(name)
+		Library:create_notification({ name = "Created profile: " .. name, duration = 3 })
+	end
 end })
 
 configSection:Button({ name = "Load Selected Profile", Callback = function()
@@ -587,8 +626,9 @@ configSection:Button({ name = "Overwrite Selected Profile", Callback = function(
 	end
 	profileStore.profiles[selectedProfile] = copyCfg(cfg)
 	profileStore.active = selectedProfile
-	saveCfg()
-	Library:create_notification({ name = "Updated profile: " .. selectedProfile, duration = 3 })
+	if saveCfg(true) then
+		Library:create_notification({ name = "Updated profile: " .. selectedProfile, duration = 3 })
+	end
 end })
 
 configSection:Button({ name = "Rename Selected Profile", Callback = function()
@@ -606,9 +646,10 @@ configSection:Button({ name = "Rename Selected Profile", Callback = function()
 	if newName ~= oldName then profileStore.profiles[oldName] = nil end
 	selectedProfile = newName
 	profileStore.active = newName
-	saveCfg()
-	refreshProfileList(newName)
-	Library:create_notification({ name = "Renamed profile to: " .. newName, duration = 3 })
+	if saveCfg(true) then
+		refreshProfileList(newName)
+		Library:create_notification({ name = "Renamed profile to: " .. newName, duration = 3 })
+	end
 end })
 
 configSection:Button({ name = "Delete Selected Profile", Callback = function()
@@ -626,7 +667,7 @@ configSection:Button({ name = "Delete Selected Profile", Callback = function()
 		profileStore.active = nextName
 		applyProfile(nextName)
 	else
-		saveCfg()
+		saveCfg(true)
 	end
 	refreshProfileList(nextName)
 	Library:create_notification({ name = "Deleted profile: " .. deleting, duration = 3 })
