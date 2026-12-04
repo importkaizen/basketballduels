@@ -34,10 +34,61 @@ local cfg = {
 	afkWorld = false, autoClaim = false, antiAfk = false,
 }
 local TOGGLES = { "green", "noContest", "steal", "stealExt", "block", "blockExt", "ankle", "noDribbleCd", "afkWorld", "autoClaim", "antiAfk" }
-pcall(function() for k, v in pairs(Http:JSONDecode(readfile(CFG_FILE))) do cfg[k] = v end end)
-local function saveCfg() pcall(writefile, CFG_FILE, Http:JSONEncode(cfg)) end
+local PROFILE_FILE = "bd_hub_profiles.json"
+local profileStore = { active = "Default", profiles = {} }
 
-local S = { conns = {}, last = "No shot yet", shots = 0, cfg = cfg, hist = {} }
+local function copyCfg(source)
+	local out = {}
+	for k, default in pairs(cfg) do
+		local value = source and source[k]
+		if value ~= nil and type(value) == type(default) then
+			out[k] = value
+		else
+			out[k] = default
+		end
+	end
+	return out
+end
+
+pcall(function()
+	local decoded = Http:JSONDecode(readfile(PROFILE_FILE))
+	if type(decoded) == "table" and type(decoded.profiles) == "table" then
+		profileStore = decoded
+	end
+end)
+
+-- Migrate the previous single-config file into a Default profile when needed.
+if not next(profileStore.profiles) then
+	local legacy = {}
+	pcall(function()
+		legacy = Http:JSONDecode(readfile(CFG_FILE))
+	end)
+	profileStore.profiles.Default = copyCfg(legacy)
+end
+
+local selectedProfile = profileStore.active
+if type(selectedProfile) ~= "string" or type(profileStore.profiles[selectedProfile]) ~= "table" then
+	selectedProfile = profileStore.profiles.Default and "Default" or next(profileStore.profiles)
+end
+if not selectedProfile then
+	selectedProfile = "Default"
+	profileStore.profiles.Default = copyCfg(cfg)
+end
+profileStore.active = selectedProfile
+cfg = copyCfg(profileStore.profiles[selectedProfile])
+
+local function saveCfg()
+	profileStore.profiles[selectedProfile] = copyCfg(cfg)
+	profileStore.active = selectedProfile
+	pcall(function()
+		writefile(CFG_FILE, Http:JSONEncode(cfg))
+		writefile(PROFILE_FILE, Http:JSONEncode(profileStore))
+	end)
+end
+
+saveCfg()
+
+local S = { conns = {}, last = "No shot yet", shots = 0, cfg = cfg, hist = {}, controls = {}, loadingConfig = false }
 G.EzeBD = S
 local function alive() return G.EzeBD == S end
 local function conn(c) table.insert(S.conns, c) return c end
@@ -299,7 +350,7 @@ end)
 local qot = queue_on_teleport or queueonteleport
 if qot and not G.EzeBDQueued then
 	G.EzeBDQueued = true
-	pcall(qot, 'if not getgenv().EzeBD then getgenv().EzeBDAutoload = true local src = isfile and isfile("bd_hub.lua") and readfile("bd_hub.lua") or game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/BD/bd_hub.lua") loadstring(src)() end')
+	pcall(qot, 'if not getgenv().EzeBD then getgenv().EzeBDAutoload = true local src = (isfile and isfile("bd_hub_multi_config.lua") and readfile("bd_hub_multi_config.lua")) or (isfile and isfile("bd_hub.lua") and readfile("bd_hub.lua")) or game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/BD/bd_hub.lua") loadstring(src)() end')
 end
 
 local VirtualUser = game:GetService("VirtualUser")
@@ -316,13 +367,22 @@ if not alive() then pcall(function() Library:Unload() end) return end
 S.lib = Library
 
 local function setCfg(key)
-	return function(v) if cfg[key] ~= v then cfg[key] = v saveCfg() end end
+	return function(v)
+		if cfg[key] ~= v then
+			cfg[key] = v
+			if not S.loadingConfig then saveCfg() end
+		end
+	end
 end
 local function toggle(sec, name, key)
-	return sec:Toggle({ name = name, default = cfg[key], Callback = setCfg(key) })
+	local control = sec:Toggle({ name = name, default = cfg[key], Callback = setCfg(key) })
+	S.controls[key] = control
+	return control
 end
 local function slider(sec, name, min, max, key, dec)
-	return sec:Slider({ name = name, min = min, max = max, default = cfg[key], decimals = dec or 0, Callback = setCfg(key) })
+	local control = sec:Slider({ name = name, min = min, max = max, default = cfg[key], decimals = dec or 0, Callback = setCfg(key) })
+	S.controls[key] = control
+	return control
 end
 local function liveLabel(sec, getText)
 	local l = sec:Label({ name = getText() })
@@ -397,6 +457,188 @@ cl:Button({ name = "Redeem Code", Callback = function()
 	local msg = ok and type(r) == "table" and (r.msg or (r.ok and "Code redeemed")) or "Invalid code"
 	Library:create_notification({ name = tostring(msg), duration = 3 })
 end })
+
+-- Multi-profile configuration manager
+local configTab = win:Tab({ name = "Configs", icon = "lucide:folder-cog" })
+local configSection = configTab:Section({ name = "Profile Manager", side = "left" })
+local configStatus = configTab:Section({ name = "Current Profile", side = "right" })
+
+local profileDropdown
+local profileNameInput = ""
+
+local function getProfileNames()
+	local names = {}
+	for name in pairs(profileStore.profiles) do
+		table.insert(names, name)
+	end
+	table.sort(names, function(a, b) return tostring(a):lower() < tostring(b):lower() end)
+	return names
+end
+
+local function validProfileName(name)
+	name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+	if name == "" then return nil end
+	if #name > 24 then return nil end
+	if name:find("[%c]") then return nil end
+	return name
+end
+
+local function refreshProfileList(preferred)
+	local names = getProfileNames()
+	if not profileDropdown then return end
+
+	pcall(function()
+		if type(profileDropdown.set_items) == "function" then
+			profileDropdown:set_items(names)
+		elseif type(profileDropdown.Refresh) == "function" then
+			profileDropdown:Refresh(names)
+		elseif type(profileDropdown.SetOptions) == "function" then
+			profileDropdown:SetOptions(names)
+		end
+	end)
+
+	if preferred and table.find(names, preferred) then
+		selectedProfile = preferred
+		pcall(function()
+			if type(profileDropdown.set) == "function" then
+				profileDropdown:set(preferred)
+			elseif type(profileDropdown.Set) == "function" then
+				profileDropdown:Set(preferred)
+			end
+		end)
+	end
+end
+
+local function applyProfile(name)
+	local data = profileStore.profiles[name]
+	if type(data) ~= "table" then
+		Library:create_notification({ name = "Profile not found", duration = 3 })
+		return
+	end
+
+	selectedProfile = name
+	profileStore.active = name
+	S.loadingConfig = true
+	for key, default in pairs(cfg) do
+		local value = data[key]
+		if value ~= nil and type(value) == type(default) then
+			cfg[key] = value
+			local control = S.controls[key]
+			if control then
+				pcall(function()
+					if type(control.set) == "function" then
+						control:set(value)
+					elseif type(control.Set) == "function" then
+						control:Set(value)
+					end
+				end)
+			end
+		end
+	end
+	S.loadingConfig = false
+	saveCfg()
+	Library:create_notification({ name = "Loaded profile: " .. name, duration = 3 })
+end
+
+profileDropdown = configSection:Dropdown({
+	name = "Select Profile",
+	items = getProfileNames(),
+	default = selectedProfile,
+	Callback = function(name)
+		selectedProfile = name
+	end
+})
+
+configSection:Textbox({
+	name = "Profile Name",
+	placeholder = "Enter a profile name",
+	NoSave = true,
+	Callback = function(value)
+		profileNameInput = value
+	end
+})
+
+configSection:Button({ name = "Save as New Profile", Callback = function()
+	local name = validProfileName(profileNameInput)
+	if not name then
+		Library:create_notification({ name = "Enter a valid name (1-24 characters)", duration = 3 })
+		return
+	end
+	if profileStore.profiles[name] then
+		Library:create_notification({ name = "That profile already exists; use Overwrite", duration = 3 })
+		return
+	end
+	profileStore.profiles[name] = copyCfg(cfg)
+	selectedProfile = name
+	profileStore.active = name
+	saveCfg()
+	refreshProfileList(name)
+	Library:create_notification({ name = "Created profile: " .. name, duration = 3 })
+end })
+
+configSection:Button({ name = "Load Selected Profile", Callback = function()
+	applyProfile(selectedProfile)
+end })
+
+configSection:Button({ name = "Overwrite Selected Profile", Callback = function()
+	if not profileStore.profiles[selectedProfile] then
+		Library:create_notification({ name = "Select an existing profile first", duration = 3 })
+		return
+	end
+	profileStore.profiles[selectedProfile] = copyCfg(cfg)
+	profileStore.active = selectedProfile
+	saveCfg()
+	Library:create_notification({ name = "Updated profile: " .. selectedProfile, duration = 3 })
+end })
+
+configSection:Button({ name = "Rename Selected Profile", Callback = function()
+	local newName = validProfileName(profileNameInput)
+	if not newName then
+		Library:create_notification({ name = "Enter a valid new name", duration = 3 })
+		return
+	end
+	if newName ~= selectedProfile and profileStore.profiles[newName] then
+		Library:create_notification({ name = "A profile with that name already exists", duration = 3 })
+		return
+	end
+	local oldName = selectedProfile
+	profileStore.profiles[newName] = profileStore.profiles[oldName]
+	if newName ~= oldName then profileStore.profiles[oldName] = nil end
+	selectedProfile = newName
+	profileStore.active = newName
+	saveCfg()
+	refreshProfileList(newName)
+	Library:create_notification({ name = "Renamed profile to: " .. newName, duration = 3 })
+end })
+
+configSection:Button({ name = "Delete Selected Profile", Callback = function()
+	if not profileStore.profiles[selectedProfile] then return end
+	local deleting = selectedProfile
+	local wasActive = profileStore.active == deleting
+	profileStore.profiles[deleting] = nil
+	local nextName = profileStore.profiles.Default and "Default" or next(profileStore.profiles)
+	if not nextName then
+		nextName = "Default"
+		profileStore.profiles.Default = copyCfg(cfg)
+	end
+	if wasActive then
+		selectedProfile = nextName
+		profileStore.active = nextName
+		applyProfile(nextName)
+	else
+		saveCfg()
+	end
+	refreshProfileList(nextName)
+	Library:create_notification({ name = "Deleted profile: " .. deleting, duration = 3 })
+end })
+
+liveLabel(configStatus, function()
+	return "Active: " .. tostring(selectedProfile)
+end)
+liveLabel(configStatus, function()
+	return "Saved profiles: " .. tostring(#getProfileNames())
+end)
+configStatus:Label({ name = "Profiles are stored separately in bd_hub_profiles.json. Changes to settings automatically update the active profile." })
 
 local miscTab = win:Tab({ name = "Misc", icon = "lucide:info" })
 local actions = miscTab:Section({ name = "Script", side = "left" })
