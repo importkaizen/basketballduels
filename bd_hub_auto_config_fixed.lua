@@ -1,19 +1,25 @@
-local VERSION = "1.2.1"
-local CFG_FILE = "bd_hub_cfg.json"
+local VERSION = "1.0.0"
+local CFG_FILE = "mewhub_cfg.json"
+local PROFILE_FILE = "mewhub_profiles.json"
+local LEGACY_CFG_FILE = "bd_hub_cfg.json"
+local LEGACY_PROFILE_FILE = "bd_hub_profiles.json"
 
 local G = getgenv()
-local autoload = G.EzeBDAutoload
-G.EzeBDAutoload = nil
+G.MewHubAutoload = nil
 local TOKEN = {}
-G.EzeBDToken = TOKEN
+G.MewHubToken = TOKEN
+if G.MewHub and G.MewHub.Unload then pcall(G.MewHub.Unload) end
 if G.EzeBD and G.EzeBD.Unload then pcall(G.EzeBD.Unload) end
 if not game:IsLoaded() then game.Loaded:Wait() end
-if G.EzeBDToken ~= TOKEN then return end
+if G.MewHubToken ~= TOKEN then return end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Http = game:GetService("HttpService")
 local RS = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 local Iso = RS:WaitForChild("Iso")
 
@@ -33,7 +39,7 @@ local cfg = {
 	ankle = false, noDribbleCd = false,
 	afkWorld = false, autoClaim = false, antiAfk = false,
 }
-local PROFILE_FILE = "bd_hub_profiles.json"
+
 local profileStore = { active = "Default", profiles = {} }
 
 local function copyCfg(source)
@@ -64,8 +70,9 @@ local function safeWrite(path, content)
 	return ok, err
 end
 
+-- Load MewHub profiles or migrate from legacy files
 do
-	local raw = safeRead(PROFILE_FILE)
+	local raw = safeRead(PROFILE_FILE) or safeRead(LEGACY_PROFILE_FILE)
 	if raw then
 		local ok, decoded = pcall(function() return Http:JSONDecode(raw) end)
 		if ok and type(decoded) == "table" and type(decoded.profiles) == "table" then
@@ -74,17 +81,15 @@ do
 	end
 end
 
--- Migrate the previous single-config file into a Default profile when needed.
 if not next(profileStore.profiles) then
 	local legacy = {}
-	local rawLegacy = safeRead(CFG_FILE)
+	local rawLegacy = safeRead(CFG_FILE) or safeRead(LEGACY_CFG_FILE)
 	if rawLegacy then
 		pcall(function() legacy = Http:JSONDecode(rawLegacy) end)
 	end
 	profileStore.profiles.Default = copyCfg(legacy)
 end
 
--- Sanitize all loaded profiles so missing keys get defaults
 for k, v in pairs(profileStore.profiles) do
 	if type(v) == "table" then
 		profileStore.profiles[k] = copyCfg(v)
@@ -104,25 +109,32 @@ end
 profileStore.active = selectedProfile
 cfg = copyCfg(profileStore.profiles[selectedProfile])
 
-local S = { conns = {}, last = "No shot yet", shots = 0, cfg = cfg, hist = {}, controls = {}, loadingConfig = false }
-G.EzeBD = S
+local S = {
+	conns = {},
+	last = "No shot yet",
+	shots = 0,
+	cfg = cfg,
+	hist = {},
+	controls = {},
+	loadingConfig = false,
+	notify = nil,
+}
+G.MewHub = S
 
 local function saveCfg(notifyOnFail)
 	profileStore.profiles[selectedProfile] = copyCfg(cfg)
 	profileStore.active = selectedProfile
 	safeWrite(CFG_FILE, Http:JSONEncode(cfg))
 	local ok, err = safeWrite(PROFILE_FILE, Http:JSONEncode(profileStore))
-	if not ok and notifyOnFail and S.lib then
-		pcall(function()
-			S.lib:create_notification({ name = "Save failed: " .. tostring(err), duration = 4 })
-		end)
+	if not ok and notifyOnFail and S.notify then
+		S.notify("Save failed: " .. tostring(err), 4, Color3.fromRGB(238, 95, 86))
 	end
 	return ok
 end
 
 saveCfg(false)
 
-local function alive() return G.EzeBD == S end
+local function alive() return G.MewHub == S end
 local function conn(c) table.insert(S.conns, c) return c end
 
 local function service(name)
@@ -130,6 +142,7 @@ local function service(name)
 	return ok and svc or nil
 end
 
+-- Game hooks
 local ownMeter = FX.meter
 local ownPoll = Input.poll
 local ownFlash = FX.flash
@@ -171,7 +184,7 @@ Input.poll = function(...)
 					FX.shown.at = os.clock()
 				end
 				S.shots += 1
-				S.last = string.format("%s released at %.0f ms", tostring(pending.fin or "jumper"), pending.ideal * 1000)
+				S.last = string.format("%s @ %.0f ms", tostring(pending.fin or "jumper"), pending.ideal * 1000)
 				pending = nil
 				break
 			end
@@ -380,9 +393,9 @@ task.spawn(function()
 end)
 
 local qot = queue_on_teleport or queueonteleport
-if qot and not G.EzeBDQueued then
-	G.EzeBDQueued = true
-	pcall(qot, 'if not getgenv().EzeBD then getgenv().EzeBDAutoload = true local src = (isfile and isfile("bd_hub_multi_config.lua") and readfile("bd_hub_multi_config.lua")) or (isfile and isfile("bd_hub.lua") and readfile("bd_hub.lua")) or game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/BD/bd_hub.lua") loadstring(src)() end')
+if qot and not G.MewHubQueued then
+	G.MewHubQueued = true
+	pcall(qot, 'if not getgenv().MewHub then getgenv().MewHubAutoload = true local f = (isfile and isfile("mewhub.lua") and "mewhub.lua") or (isfile and isfile("bd_hub_multi_config.lua") and "bd_hub_multi_config.lua") if f then loadstring(readfile(f))() end end')
 end
 
 local VirtualUser = game:GetService("VirtualUser")
@@ -394,9 +407,509 @@ conn(LP.Idled:Connect(function()
 	end)
 end))
 
-local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/mechupacristopher-creator/lua/main/lib/eze_ui.lua"))()
-if not alive() then pcall(function() Library:Unload() end) return end
-S.lib = Library
+local function myStats()
+	local s, me = S.state, S.me
+	local st = s and me and type(s.stats) == "table" and s.stats[me.team]
+	return type(st) == "table" and st or {}
+end
+
+-- ============================================================================
+-- CUSTOM ~/mew TERMINAL UI
+-- ============================================================================
+
+local THEME = {
+	bg = Color3.fromRGB(25, 25, 25),         -- #191919 terminal canvas
+	header = Color3.fromRGB(37, 37, 37),     -- #252525 macOS title bar
+	sidebar = Color3.fromRGB(21, 21, 21),    -- #151515 left shell rail
+	card = Color3.fromRGB(31, 31, 31),       -- #1F1F1F section block
+	cardAlt = Color3.fromRGB(38, 38, 38),    -- #262626 input / hover
+	border = Color3.fromRGB(48, 48, 48),     -- #303030 hairline border
+	text = Color3.fromRGB(224, 224, 224),    -- #E0E0E0 crisp light gray
+	muted = Color3.fromRGB(122, 122, 122),   -- #7A7A7A dimmed shell text
+	cyan = Color3.fromRGB(68, 178, 242),     -- #44B2F2 ~/mew cyan
+	green = Color3.fromRGB(92, 230, 92),     -- #5CE65C prompt arrow & active
+	yellow = Color3.fromRGB(217, 200, 78),   -- #D9C84E help / warning
+	red = Color3.fromRGB(238, 95, 86),       -- #EE5F56 close dot
+	dotYellow = Color3.fromRGB(245, 189, 79),
+	dotGreen = Color3.fromRGB(97, 196, 84),
+	font = Enum.Font.RobotoMono,
+}
+
+local guiParent = (gethui and gethui()) or CoreGui
+for _, child in ipairs(guiParent:GetChildren()) do
+	if child.Name == "MewHubTerminal" then
+		pcall(function() child:Destroy() end)
+	end
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "MewHubTerminal"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.Parent = guiParent
+
+local function create(className, props, parent)
+	local inst = Instance.new(className)
+	for k, v in pairs(props or {}) do
+		inst[k] = v
+	end
+	if parent then inst.Parent = parent end
+	return inst
+end
+
+local function addCorner(inst, px)
+	return create("UICorner", { CornerRadius = UDim.new(0, px or 8) }, inst)
+end
+
+local function addStroke(inst, color, thickness)
+	return create("UIStroke", {
+		Color = color or THEME.border,
+		Thickness = thickness or 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, inst)
+end
+
+-- Notification stack (bottom-right terminal toast)
+local NotifHolder = create("Frame", {
+	Name = "Notifications",
+	Size = UDim2.new(0, 310, 1, -24),
+	Position = UDim2.new(1, -326, 0, 12),
+	BackgroundTransparency = 1,
+}, ScreenGui)
+
+create("UIListLayout", {
+	VerticalAlignment = Enum.VerticalAlignment.Bottom,
+	HorizontalAlignment = Enum.HorizontalAlignment.Right,
+	Padding = UDim.new(0, 8),
+}, NotifHolder)
+
+local function notify(msg, duration, accent)
+	if not alive() then return end
+	accent = accent or THEME.cyan
+	local card = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 38),
+		BackgroundColor3 = THEME.header,
+		BackgroundTransparency = 1,
+		ClipsDescendants = true,
+	}, NotifHolder)
+	addCorner(card, 6)
+	local stroke = addStroke(card, THEME.border, 1)
+
+	create("Frame", {
+		Size = UDim2.new(0, 3, 1, 0),
+		BackgroundColor3 = accent,
+		BorderSizePixel = 0,
+	}, card)
+
+	local lbl = create("TextLabel", {
+		Size = UDim2.new(1, -20, 1, 0),
+		Position = UDim2.new(0, 12, 0, 0),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Text = "> " .. tostring(msg),
+		TextTransparency = 1,
+	}, card)
+
+	TweenService:Create(card, TweenInfo.new(0.18), { BackgroundTransparency = 0 }):Play()
+	TweenService:Create(lbl, TweenInfo.new(0.18), { TextTransparency = 0 }):Play()
+
+	task.delay(duration or 3, function()
+		if not card or not card.Parent then return end
+		local t1 = TweenService:Create(card, TweenInfo.new(0.2), { BackgroundTransparency = 1 })
+		TweenService:Create(lbl, TweenInfo.new(0.2), { TextTransparency = 1 }):Play()
+		TweenService:Create(stroke, TweenInfo.new(0.2), { Transparency = 1 }):Play()
+		t1:Play()
+		t1.Completed:Wait()
+		if card then card:Destroy() end
+	end)
+end
+S.notify = notify
+
+-- Main macOS Terminal Window
+local FULL_SIZE = UDim2.new(0, 720, 0, 470)
+local MINI_SIZE = UDim2.new(0, 720, 0, 36)
+local minimized = false
+
+local Main = create("Frame", {
+	Name = "Window",
+	Size = FULL_SIZE,
+	Position = UDim2.new(0.5, -360, 0.5, -235),
+	BackgroundColor3 = THEME.bg,
+	ClipsDescendants = true,
+}, ScreenGui)
+addCorner(Main, 10)
+addStroke(Main, THEME.border, 1)
+
+-- Title Bar
+local TitleBar = create("Frame", {
+	Name = "TitleBar",
+	Size = UDim2.new(1, 0, 0, 36),
+	BackgroundColor3 = THEME.header,
+	BorderSizePixel = 0,
+}, Main)
+
+-- Cover bottom rounded corners of titlebar when expanded
+local TitleBottomPatch = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 8),
+	Position = UDim2.new(0, 0, 1, -8),
+	BackgroundColor3 = THEME.header,
+	BorderSizePixel = 0,
+}, TitleBar)
+
+create("Frame", {
+	Size = UDim2.new(1, 0, 0, 1),
+	Position = UDim2.new(0, 0, 1, -1),
+	BackgroundColor3 = THEME.border,
+	BorderSizePixel = 0,
+}, TitleBar)
+
+-- Traffic Light Dots
+local Dots = create("Frame", {
+	Size = UDim2.new(0, 70, 1, 0),
+	Position = UDim2.new(0, 14, 0, 0),
+	BackgroundTransparency = 1,
+}, TitleBar)
+
+local function makeDot(xOffset, color, tooltipCallback)
+	local btn = create("TextButton", {
+		Size = UDim2.new(0, 12, 0, 12),
+		Position = UDim2.new(0, xOffset, 0.5, -6),
+		BackgroundColor3 = color,
+		Text = "",
+		AutoButtonColor = false,
+	}, Dots)
+	addCorner(btn, 6)
+	if tooltipCallback then
+		btn.MouseButton1Click:Connect(tooltipCallback)
+	end
+	return btn
+end
+
+makeDot(0, THEME.red, function()
+	S.Unload()
+end)
+
+makeDot(20, THEME.dotYellow, function()
+	minimized = not minimized
+	TitleBottomPatch.Visible = not minimized
+	TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+		Size = minimized and MINI_SIZE or FULL_SIZE
+	}):Play()
+end)
+
+makeDot(40, THEME.dotGreen, function()
+	if minimized then
+		minimized = false
+		TitleBottomPatch.Visible = true
+		TweenService:Create(Main, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Size = FULL_SIZE
+		}):Play()
+	end
+end)
+
+-- Centered ~/mew Title
+create("TextLabel", {
+	Size = UDim2.new(0, 220, 1, 0),
+	Position = UDim2.new(0.5, -110, 0, 0),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 13,
+	TextColor3 = THEME.cyan,
+	Text = "~/mew",
+}, TitleBar)
+
+-- Right [ local shell ] Badge
+create("TextLabel", {
+	Size = UDim2.new(0, 160, 1, 0),
+	Position = UDim2.new(1, -174, 0, 0),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 12,
+	TextColor3 = THEME.muted,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	Text = "[ local shell ]",
+}, TitleBar)
+
+-- Dragging support on TitleBar
+do
+	local dragging, dragInput, dragStart, startPos
+	TitleBar.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = Main.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+	TitleBar.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+	conn(UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end))
+end
+
+-- Body Container
+local Body = create("Frame", {
+	Name = "Body",
+	Size = UDim2.new(1, 0, 1, -36),
+	Position = UDim2.new(0, 0, 0, 36),
+	BackgroundTransparency = 1,
+}, Main)
+
+-- Left Sidebar (Shell Directory)
+local Sidebar = create("Frame", {
+	Name = "Sidebar",
+	Size = UDim2.new(0, 168, 1, -28),
+	BackgroundColor3 = THEME.sidebar,
+	BorderSizePixel = 0,
+}, Body)
+
+create("Frame", {
+	Size = UDim2.new(0, 1, 1, 0),
+	Position = UDim2.new(1, -1, 0, 0),
+	BackgroundColor3 = THEME.border,
+	BorderSizePixel = 0,
+}, Sidebar)
+
+-- ASCII / Terminal Brand Header in Sidebar
+local BrandBox = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 72),
+	BackgroundTransparency = 1,
+}, Sidebar)
+
+create("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 22),
+	Position = UDim2.new(0, 14, 0, 12),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 16,
+	TextColor3 = THEME.text,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "MewHub",
+}, BrandBox)
+
+create("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 16),
+	Position = UDim2.new(0, 14, 0, 35),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 11,
+	TextColor3 = THEME.yellow,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "> v" .. VERSION .. " ready",
+}, BrandBox)
+
+create("TextLabel", {
+	Size = UDim2.new(1, -24, 0, 14),
+	Position = UDim2.new(0, 14, 0, 54),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 10,
+	TextColor3 = THEME.muted,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "+-- modules -------",
+}, BrandBox)
+
+local TabList = create("Frame", {
+	Size = UDim2.new(1, -16, 1, -82),
+	Position = UDim2.new(0, 8, 0, 76),
+	BackgroundTransparency = 1,
+}, Sidebar)
+
+create("UIListLayout", {
+	Padding = UDim.new(0, 4),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, TabList)
+
+-- Right Content Viewport
+local ContentArea = create("Frame", {
+	Name = "ContentArea",
+	Size = UDim2.new(1, -168, 1, -28),
+	Position = UDim2.new(0, 168, 0, 0),
+	BackgroundTransparency = 1,
+}, Body)
+
+-- Bottom Shell Status Bar (--- shell ---)
+local Footer = create("Frame", {
+	Name = "Footer",
+	Size = UDim2.new(1, 0, 0, 28),
+	Position = UDim2.new(0, 0, 1, -28),
+	BackgroundColor3 = THEME.sidebar,
+	BorderSizePixel = 0,
+}, Body)
+
+create("Frame", {
+	Size = UDim2.new(1, 0, 0, 1),
+	BackgroundColor3 = THEME.border,
+	BorderSizePixel = 0,
+}, Footer)
+
+local FooterLeft = create("TextLabel", {
+	Size = UDim2.new(0.65, -14, 1, 0),
+	Position = UDim2.new(0, 14, 0, 0),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 11,
+	TextColor3 = THEME.muted,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "~ -> profile: " .. selectedProfile,
+}, Footer)
+
+create("TextLabel", {
+	Size = UDim2.new(0.35, -14, 1, 0),
+	Position = UDim2.new(0.65, 0, 0, 0),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 11,
+	TextColor3 = THEME.muted,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	Text = "[RightCtrl] toggle",
+}, Footer)
+
+task.spawn(function()
+	while alive() do
+		FooterLeft.Text = "~ -> profile: " .. tostring(selectedProfile)
+		task.wait(0.3)
+	end
+end)
+
+-- ============================================================================
+-- UI COMPONENT BUILDERS
+-- ============================================================================
+
+local tabs = {}
+local activeTab = nil
+
+local function createTab(name, order)
+	local btn = create("TextButton", {
+		Name = name,
+		Size = UDim2.new(1, 0, 0, 30),
+		BackgroundColor3 = THEME.cardAlt,
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+		LayoutOrder = order,
+	}, TabList)
+	addCorner(btn, 6)
+
+	local arrow = create("TextLabel", {
+		Size = UDim2.new(0, 18, 1, 0),
+		Position = UDim2.new(0, 8, 0, 0),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.green,
+		Text = "~",
+	}, btn)
+
+	local label = create("TextLabel", {
+		Size = UDim2.new(1, -30, 1, 0),
+		Position = UDim2.new(0, 26, 0, 0),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.muted,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = name,
+	}, btn)
+
+	local page = create("ScrollingFrame", {
+		Name = name .. "_Page",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = THEME.border,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		Visible = false,
+	}, ContentArea)
+
+	create("UIPadding", {
+		PaddingTop = UDim.new(0, 14),
+		PaddingBottom = UDim.new(0, 16),
+		PaddingLeft = UDim.new(0, 16),
+		PaddingRight = UDim.new(0, 16),
+	}, page)
+
+	create("UIListLayout", {
+		Padding = UDim.new(0, 12),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, page)
+
+	local tabObj = { btn = btn, arrow = arrow, label = label, page = page }
+	tabs[name] = tabObj
+
+	local function selectTab()
+		activeTab = name
+		for tName, t in pairs(tabs) do
+			local isSel = (tName == name)
+			t.page.Visible = isSel
+			t.btn.BackgroundTransparency = isSel and 0 or 1
+			t.label.TextColor3 = isSel and THEME.text or THEME.muted
+			t.arrow.Text = isSel and "->" or "~"
+			t.arrow.TextColor3 = isSel and THEME.green or THEME.cyan
+		end
+	end
+
+	btn.MouseButton1Click:Connect(selectTab)
+	if not activeTab then
+		selectTab()
+	end
+
+	return page
+end
+
+local function createSection(page, title, order)
+	local box = create("Frame", {
+		Name = title,
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = THEME.card,
+		LayoutOrder = order or 1,
+	}, page)
+	addCorner(box, 8)
+	addStroke(box, THEME.border, 1)
+
+	create("UIPadding", {
+		PaddingTop = UDim.new(0, 10),
+		PaddingBottom = UDim.new(0, 12),
+		PaddingLeft = UDim.new(0, 12),
+		PaddingRight = UDim.new(0, 12),
+	}, box)
+
+	create("UIListLayout", {
+		Padding = UDim.new(0, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, box)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 18),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.cyan,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "// " .. title:lower(),
+		LayoutOrder = 0,
+	}, box)
+
+	return box
+end
 
 local function setCfg(key)
 	return function(v)
@@ -407,102 +920,361 @@ local function setCfg(key)
 	end
 end
 
--- NoSave = true prevents eze_ui from overwriting our profile system on load
-local function toggle(sec, name, key)
-	local control = sec:Toggle({ name = name, default = cfg[key], NoSave = true, Callback = setCfg(key) })
+local function addToggle(sec, name, key, order)
+	local row = create("TextButton", {
+		Size = UDim2.new(1, 0, 0, 28),
+		BackgroundColor3 = THEME.cardAlt,
+		Text = "",
+		AutoButtonColor = false,
+		LayoutOrder = order or 1,
+	}, sec)
+	addCorner(row, 6)
+
+	local label = create("TextLabel", {
+		Size = UDim2.new(1, -64, 1, 0),
+		Position = UDim2.new(0, 10, 0, 0),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = name,
+	}, row)
+
+	local pill = create("Frame", {
+		Size = UDim2.new(0, 36, 0, 18),
+		Position = UDim2.new(1, -46, 0.5, -9),
+		BackgroundColor3 = THEME.bg,
+	}, row)
+	addCorner(pill, 9)
+	local pillStroke = addStroke(pill, THEME.border, 1)
+
+	local knob = create("Frame", {
+		Size = UDim2.new(0, 12, 0, 12),
+		Position = UDim2.new(0, 3, 0.5, -6),
+		BackgroundColor3 = THEME.muted,
+	}, pill)
+	addCorner(knob, 6)
+
+	local state = cfg[key] == true
+	local onChange = setCfg(key)
+
+	local function render(val, instant)
+		state = val == true
+		local targetPos = state and UDim2.new(0, 21, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
+		local targetKnob = state and THEME.green or THEME.muted
+		local targetBorder = state and THEME.green or THEME.border
+		pillStroke.Color = targetBorder
+		label.TextColor3 = state and THEME.text or Color3.fromRGB(185, 185, 185)
+		if instant then
+			knob.Position = targetPos
+			knob.BackgroundColor3 = targetKnob
+		else
+			TweenService:Create(knob, TweenInfo.new(0.14), { Position = targetPos, BackgroundColor3 = targetKnob }):Play()
+		end
+	end
+
+	render(state, true)
+
+	row.MouseButton1Click:Connect(function()
+		local nextVal = not state
+		render(nextVal, false)
+		onChange(nextVal)
+	end)
+
+	local control = {
+		set = function(_, v)
+			render(v, true)
+		end,
+	}
 	S.controls[key] = control
 	return control
 end
 
-local function slider(sec, name, min, max, key, dec)
-	local control = sec:Slider({ name = name, min = min, max = max, default = cfg[key], decimals = dec or 0, NoSave = true, Callback = setCfg(key) })
+local function addSlider(sec, name, min, max, key, dec, order)
+	dec = dec or 0
+	local mult = 10 ^ dec
+
+	local holder = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 44),
+		BackgroundColor3 = THEME.cardAlt,
+		LayoutOrder = order or 1,
+	}, sec)
+	addCorner(holder, 6)
+
+	create("TextLabel", {
+		Size = UDim2.new(1, -80, 0, 20),
+		Position = UDim2.new(0, 10, 0, 4),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = name,
+	}, holder)
+
+	local valLabel = create("TextLabel", {
+		Size = UDim2.new(0, 70, 0, 20),
+		Position = UDim2.new(1, -80, 0, 4),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.cyan,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Text = tostring(cfg[key]),
+	}, holder)
+
+	local track = create("TextButton", {
+		Size = UDim2.new(1, -20, 0, 6),
+		Position = UDim2.new(0, 10, 0, 30),
+		BackgroundColor3 = THEME.bg,
+		Text = "",
+		AutoButtonColor = false,
+	}, holder)
+	addCorner(track, 3)
+
+	local fill = create("Frame", {
+		Size = UDim2.new(0, 0, 1, 0),
+		BackgroundColor3 = THEME.cyan,
+		BorderSizePixel = 0,
+	}, track)
+	addCorner(fill, 3)
+
+	local onChange = setCfg(key)
+
+	local function formatNum(n)
+		if dec == 0 then
+			return tostring(math.floor(n + 0.5))
+		end
+		return string.format("%." .. dec .. "f", n)
+	end
+
+	local function render(val)
+		val = math.clamp(val, min, max)
+		val = math.floor(val * mult + 0.5) / mult
+		local alpha = (val - min) / (max - min)
+		fill.Size = UDim2.new(math.clamp(alpha, 0, 1), 0, 1, 0)
+		valLabel.Text = formatNum(val)
+		return val
+	end
+
+	render(cfg[key] or min)
+
+	local dragging = false
+	local function updateFromInput(input)
+		local rel = math.clamp((input.Position.X - track.AbsolutePosition.X) / math.max(track.AbsoluteSize.X, 1), 0, 1)
+		local raw = min + (max - min) * rel
+		local snapped = render(raw)
+		onChange(snapped)
+	end
+
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			updateFromInput(input)
+		end
+	end)
+
+	conn(UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateFromInput(input)
+		end
+	end))
+
+	conn(UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+
+	local control = {
+		set = function(_, v)
+			render(v)
+		end,
+	}
 	S.controls[key] = control
 	return control
 end
 
-local function liveLabel(sec, getText)
-	local l = sec:Label({ name = getText() })
+local function addNote(sec, text, order)
+	return create("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 11,
+		TextColor3 = THEME.muted,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextWrapped = true,
+		Text = "# " .. text,
+		LayoutOrder = order or 99,
+	}, sec)
+end
+
+local function addLiveStat(sec, getText, order)
+	local lbl = create("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 18),
+		BackgroundTransparency = 1,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = "> " .. getText(),
+		LayoutOrder = order or 1,
+	}, sec)
+
 	task.spawn(function()
 		while alive() do
-			pcall(l.set, getText())
+			lbl.Text = "> " .. getText()
 			task.wait(0.25)
 		end
 	end)
+	return lbl
 end
 
-local function myStats()
-	local s, me = S.state, S.me
-	local st = s and me and type(s.stats) == "table" and s.stats[me.team]
-	return type(st) == "table" and st or {}
+local function addButton(sec, text, callback, accentColor, order)
+	local btn = create("TextButton", {
+		Size = UDim2.new(1, 0, 0, 30),
+		BackgroundColor3 = THEME.cardAlt,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = accentColor or THEME.cyan,
+		Text = "[ " .. text .. " ]",
+		AutoButtonColor = false,
+		LayoutOrder = order or 1,
+	}, sec)
+	addCorner(btn, 6)
+	local stroke = addStroke(btn, THEME.border, 1)
+
+	btn.MouseEnter:Connect(function()
+		stroke.Color = accentColor or THEME.cyan
+	end)
+	btn.MouseLeave:Connect(function()
+		stroke.Color = THEME.border
+	end)
+	btn.MouseButton1Click:Connect(function()
+		if callback then callback() end
+	end)
+	return btn
 end
 
-local winProps = { name = "Eze Hub" }
-if autoload then winProps.discord = false end
-local win = Library:window(winProps)
+local function addTextbox(sec, placeholder, onChanged, order)
+	local box = create("TextBox", {
+		Size = UDim2.new(1, 0, 0, 30),
+		BackgroundColor3 = THEME.bg,
+		Font = THEME.font,
+		TextSize = 12,
+		TextColor3 = THEME.text,
+		PlaceholderColor3 = THEME.muted,
+		PlaceholderText = placeholder,
+		Text = "",
+		ClearTextOnFocus = false,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		LayoutOrder = order or 1,
+	}, sec)
+	addCorner(box, 6)
+	local stroke = addStroke(box, THEME.border, 1)
 
-local shootTab = win:Tab({ name = "Shooting", icon = "lucide:crosshair" })
-local ag = shootTab:Section({ name = "Auto Green", side = "left" })
-toggle(ag, "Auto Green", "green")
-ag:Label({ name = "Hold shoot as usual. The hub lets go at the exact green point for jumpers, layups, floaters and dunks." })
-toggle(ag, "Contest Immunity", "noContest")
-ag:Label({ name = "Shots are judged as if the defender was at his farthest point of the last half second." })
-local st = shootTab:Section({ name = "Status", side = "right" })
-liveLabel(st, function() return "Last shot: " .. S.last end)
-liveLabel(st, function() return "Last result: " .. (S.grade or "-") end)
-liveLabel(st, function() return "Auto releases: " .. S.shots end)
+	create("UIPadding", {
+		PaddingLeft = UDim.new(0, 10),
+		PaddingRight = UDim.new(0, 10),
+	}, box)
 
-local dribTab = win:Tab({ name = "Dribble", icon = "lucide:zap" })
-local dr = dribTab:Section({ name = "Handles", side = "left" })
-toggle(dr, "Auto Ankle Breaker", "ankle")
-dr:Label({ name = "Crosses the moment the defender reaches or slides within 7.5 ft, which drops him." })
-toggle(dr, "No Dribble Cooldown", "noDribbleCd")
-dr:Label({ name = "Removes the wait between crossovers and combo moves." })
-local ds = dribTab:Section({ name = "Status", side = "right" })
-liveLabel(ds, function() return "Ankles this game: " .. tostring(myStats().ank or 0) end)
+	box.Focused:Connect(function()
+		stroke.Color = THEME.cyan
+	end)
+	box.FocusLost:Connect(function()
+		stroke.Color = THEME.border
+	end)
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		if onChanged then onChanged(box.Text) end
+	end)
+	return box
+end
 
-local defTab = win:Tab({ name = "Defense", icon = "lucide:shield" })
-local df = defTab:Section({ name = "Auto Defense", side = "left" })
-toggle(df, "Auto Steal", "steal")
-slider(df, "Steal Range", 2, 6, "stealRange", 1)
-toggle(df, "Auto Block", "block")
-slider(df, "Block Range", 3, 10, "blockRange", 1)
-slider(df, "Jump Before Release (ms)", 100, 500, "blockLead")
-local hb = defTab:Section({ name = "Hitbox Extender", side = "right" })
-toggle(hb, "Steal Hitbox", "stealExt")
-slider(hb, "Steal Extra Reach (ft)", 1, 8, "stealExtFt", 1)
-toggle(hb, "Block Hitbox", "blockExt")
-slider(hb, "Block Extra Reach (ft)", 1, 8, "blockExtFt", 1)
-hb:Label({ name = "Works for your own steals and blocks too, not only the auto ones." })
-liveLabel(hb, function() local t = myStats() return "Steals " .. tostring(t.stl or 0) .. " - Blocks " .. tostring(t.blk or 0) end)
+-- ============================================================================
+-- TABS & FEATURES
+-- ============================================================================
 
-local farmTab = win:Tab({ name = "Farm", icon = "lucide:coins" })
-local fm = farmTab:Section({ name = "AFK Farm", side = "left" })
-toggle(fm, "Auto Join AFK World", "afkWorld")
-fm:Label({ name = "Sends you to the AFK World from the lobby: coins every minute plus free cosmetic rolls." })
-toggle(fm, "Anti AFK", "antiAfk")
-local cl = farmTab:Section({ name = "Rewards", side = "right" })
-toggle(cl, "Auto Claim Rewards", "autoClaim")
-cl:Button({ name = "Claim Rewards Now", Callback = function()
+-- 1. Shooting
+local shootPage = createTab("shooting", 1)
+local ag = createSection(shootPage, "Auto Green & Contest", 1)
+addToggle(ag, "Auto Green", "green", 1)
+addNote(ag, "Hold shoot normally; releases at the exact green window.", 2)
+addToggle(ag, "Contest Immunity", "noContest", 3)
+addNote(ag, "Judges shot contest from the defender's farthest point in the last 0.5s.", 4)
+
+local st = createSection(shootPage, "Live Telemetry", 2)
+addLiveStat(st, function() return "Last shot: " .. S.last end, 1)
+addLiveStat(st, function() return "Last result: " .. (S.grade or "-") end, 2)
+addLiveStat(st, function() return "Auto releases: " .. tostring(S.shots) end, 3)
+
+-- 2. Dribble
+local dribPage = createTab("dribble", 2)
+local dr = createSection(dribPage, "Handles", 1)
+addToggle(dr, "Auto Ankle Breaker", "ankle", 1)
+addNote(dr, "Triggers crossover when defender reaches or slides within 7.5 ft.", 2)
+addToggle(dr, "No Dribble Cooldown", "noDribbleCd", 3)
+addNote(dr, "Removes cooldown between crossovers and combo moves.", 4)
+
+local ds = createSection(dribPage, "Telemetry", 2)
+addLiveStat(ds, function() return "Ankles this game: " .. tostring(myStats().ank or 0) end, 1)
+
+-- 3. Defense
+local defPage = createTab("defense", 3)
+local df = createSection(defPage, "Auto Defense", 1)
+addToggle(df, "Auto Steal", "steal", 1)
+addSlider(df, "Steal Range (ft)", 2, 6, "stealRange", 1, 2)
+addToggle(df, "Auto Block", "block", 3)
+addSlider(df, "Block Range (ft)", 3, 10, "blockRange", 1, 4)
+addSlider(df, "Jump Before Release (ms)", 100, 500, "blockLead", 0, 5)
+
+local hb = createSection(defPage, "Hitbox Extender", 2)
+addToggle(hb, "Steal Hitbox", "stealExt", 1)
+addSlider(hb, "Steal Extra Reach (ft)", 1, 8, "stealExtFt", 1, 2)
+addToggle(hb, "Block Hitbox", "blockExt", 3)
+addSlider(hb, "Block Extra Reach (ft)", 1, 8, "blockExtFt", 1, 4)
+addLiveStat(hb, function()
+	local t = myStats()
+	return "Steals: " .. tostring(t.stl or 0) .. " | Blocks: " .. tostring(t.blk or 0)
+end, 5)
+
+-- 4. Farm
+local farmPage = createTab("farm", 4)
+local fm = createSection(farmPage, "AFK Automation", 1)
+addToggle(fm, "Auto Join AFK World", "afkWorld", 1)
+addToggle(fm, "Anti AFK", "antiAfk", 2)
+
+local cl = createSection(farmPage, "Rewards & Codes", 2)
+addToggle(cl, "Auto Claim Rewards", "autoClaim", 1)
+addButton(cl, "Claim Rewards Now", function()
 	local ok, got = pcall(claimAll)
-	Library:create_notification({ name = ok and got and ("Claimed: " .. got) or "Nothing to claim", duration = 3 })
-end })
-local code = ""
-cl:Textbox({ name = "Code", placeholder = "Enter a code", NoSave = true, Callback = function(t) code = t end })
-cl:Button({ name = "Redeem Code", Callback = function()
-	if code == "" then return end
-	local ok, r = pcall(Profile.call, "questFrame", "code", code)
+	notify(ok and got and ("Claimed: " .. got) or "Nothing to claim", 3, THEME.green)
+end, THEME.green, 2)
+
+local codeInput = ""
+addTextbox(cl, "Enter promo code...", function(t) codeInput = t end, 3)
+addButton(cl, "Redeem Code", function()
+	if codeInput == "" then return end
+	local ok, r = pcall(Profile.call, "questFrame", "code", codeInput)
 	local msg = ok and type(r) == "table" and (r.msg or (r.ok and "Code redeemed")) or "Invalid code"
-	Library:create_notification({ name = tostring(msg), duration = 3 })
-end })
+	notify(tostring(msg), 3, THEME.cyan)
+end, THEME.cyan, 4)
 
--- Multi-profile configuration manager
-local configTab = win:Tab({ name = "Configs", icon = "lucide:folder-cog" })
-local configSection = configTab:Section({ name = "Profile Manager", side = "left" })
-local configStatus = configTab:Section({ name = "Current Profile", side = "right" })
+-- 5. Configs (Multi-Profile System)
+local configPage = createTab("configs", 5)
+local cfgStatusSec = createSection(configPage, "Active Profile", 1)
+addLiveStat(cfgStatusSec, function() return "Current: " .. tostring(selectedProfile) end, 1)
+addLiveStat(cfgStatusSec, function()
+	local n = 0
+	for _ in pairs(profileStore.profiles) do n += 1 end
+	return "Saved profiles: " .. tostring(n)
+end, 2)
+addNote(cfgStatusSec, "All changes auto-save to the active profile in " .. PROFILE_FILE, 3)
 
-local profileDropdown
+local cfgMgrSec = createSection(configPage, "Profile Manager", 2)
+
 local profileNameInput = ""
-
 local function getProfileNames()
 	local names = {}
 	for name in pairs(profileStore.profiles) do
@@ -514,50 +1286,117 @@ end
 
 local function validProfileName(name)
 	name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
-	if name == "" then return nil end
-	if #name > 24 then return nil end
-	if name:find("[%c]") then return nil end
+	if name == "" or #name > 24 or name:find("[%c]") then return nil end
 	return name
 end
 
-local function setControlValue(control, value)
-	if not control then return end
-	if type(control) == "table" then
-		for _, fn in ipairs({ "set", "Set", "SetValue", "set_value" }) do
-			if type(control[fn]) == "function" then
-				pcall(control[fn], control, value)
-				return
-			end
-		end
-	elseif type(control) == "function" then
-		pcall(control, value)
-	end
-end
+-- Custom Dropdown inside Profile Manager
+local dropOpen = false
+local dropHeader = create("TextButton", {
+	Size = UDim2.new(1, 0, 0, 30),
+	BackgroundColor3 = THEME.bg,
+	Text = "",
+	AutoButtonColor = false,
+	LayoutOrder = 1,
+}, cfgMgrSec)
+addCorner(dropHeader, 6)
+local dropStroke = addStroke(dropHeader, THEME.border, 1)
+
+local dropLabel = create("TextLabel", {
+	Size = UDim2.new(1, -34, 1, 0),
+	Position = UDim2.new(0, 10, 0, 0),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 12,
+	TextColor3 = THEME.cyan,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Text = "Selected: " .. tostring(selectedProfile),
+}, dropHeader)
+
+local dropArrow = create("TextLabel", {
+	Size = UDim2.new(0, 24, 1, 0),
+	Position = UDim2.new(1, -26, 0, 0),
+	BackgroundTransparency = 1,
+	Font = THEME.font,
+	TextSize = 12,
+	TextColor3 = THEME.muted,
+	Text = "v",
+}, dropHeader)
+
+local dropListFrame = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundColor3 = THEME.bg,
+	Visible = false,
+	LayoutOrder = 2,
+}, cfgMgrSec)
+addCorner(dropListFrame, 6)
+addStroke(dropListFrame, THEME.border, 1)
+
+create("UIPadding", {
+	PaddingTop = UDim.new(0, 4),
+	PaddingBottom = UDim.new(0, 4),
+	PaddingLeft = UDim.new(0, 4),
+	PaddingRight = UDim.new(0, 4),
+}, dropListFrame)
+
+create("UIListLayout", {
+	Padding = UDim.new(0, 3),
+	SortOrder = Enum.SortOrder.LayoutOrder,
+}, dropListFrame)
 
 local function refreshProfileList(preferred)
 	local names = getProfileNames()
 	if preferred and table.find(names, preferred) then
 		selectedProfile = preferred
 	end
-	if not profileDropdown or type(profileDropdown) ~= "table" then return end
+	dropLabel.Text = "Selected: " .. tostring(selectedProfile)
 
-	for _, fn in ipairs({ "set_items", "SetItems", "set_options", "SetOptions", "Refresh", "refresh" }) do
-		if type(profileDropdown[fn]) == "function" then
-			pcall(profileDropdown[fn], profileDropdown, names)
-			break
-		end
+	for _, child in ipairs(dropListFrame:GetChildren()) do
+		if child:IsA("TextButton") then child:Destroy() end
 	end
 
-	setControlValue(profileDropdown, selectedProfile)
+	for idx, name in ipairs(names) do
+		local itemBtn = create("TextButton", {
+			Size = UDim2.new(1, 0, 0, 26),
+			BackgroundColor3 = (name == selectedProfile) and THEME.cardAlt or THEME.bg,
+			Font = THEME.font,
+			TextSize = 12,
+			TextColor3 = (name == selectedProfile) and THEME.green or THEME.text,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Text = (name == selectedProfile and "  -> " or "     ") .. name,
+			AutoButtonColor = false,
+			LayoutOrder = idx,
+		}, dropListFrame)
+		addCorner(itemBtn, 4)
+
+		itemBtn.MouseButton1Click:Connect(function()
+			selectedProfile = name
+			dropOpen = false
+			dropListFrame.Visible = false
+			dropArrow.Text = "v"
+			dropStroke.Color = THEME.border
+			refreshProfileList(name)
+		end)
+	end
 end
+
+dropHeader.MouseButton1Click:Connect(function()
+	dropOpen = not dropOpen
+	dropListFrame.Visible = dropOpen
+	dropArrow.Text = dropOpen and "^" or "v"
+	dropStroke.Color = dropOpen and THEME.cyan or THEME.border
+	if dropOpen then refreshProfileList(selectedProfile) end
+end)
+
+refreshProfileList(selectedProfile)
 
 local function applyProfile(name)
 	local data = profileStore.profiles[name]
 	if type(data) ~= "table" then
-		Library:create_notification({ name = "Profile not found: " .. tostring(name), duration = 3 })
+		notify("Profile not found: " .. tostring(name), 3, THEME.red)
 		return
 	end
-
 	selectedProfile = name
 	profileStore.active = name
 	S.loadingConfig = true
@@ -567,43 +1406,33 @@ local function applyProfile(name)
 			value = default
 		end
 		cfg[key] = value
-		setControlValue(S.controls[key], value)
+		local ctrl = S.controls[key]
+		if ctrl and type(ctrl.set) == "function" then
+			ctrl:set(value)
+		end
 	end
 	S.loadingConfig = false
 	saveCfg(true)
-	Library:create_notification({ name = "Loaded profile: " .. name, duration = 3 })
+	refreshProfileList(name)
+	notify("Loaded profile: " .. name, 3, THEME.green)
 end
 
-profileDropdown = configSection:Dropdown({
-	name = "Select Profile",
-	items = getProfileNames(),
-	default = selectedProfile,
-	NoSave = true,
-	Callback = function(val)
-		local name = type(val) == "table" and (val[1] or val.name or val.value) or val
-		if type(name) == "string" and profileStore.profiles[name] then
-			selectedProfile = name
-		end
-	end
-})
+addTextbox(cfgMgrSec, "New or rename profile name...", function(v)
+	profileNameInput = v
+end, 3)
 
-configSection:Textbox({
-	name = "Profile Name",
-	placeholder = "Enter a profile name",
-	NoSave = true,
-	Callback = function(value)
-		profileNameInput = value
-	end
-})
+addButton(cfgMgrSec, "Load Selected Profile", function()
+	applyProfile(selectedProfile)
+end, THEME.green, 4)
 
-configSection:Button({ name = "Save as New Profile", Callback = function()
+addButton(cfgMgrSec, "Save as New Profile", function()
 	local name = validProfileName(profileNameInput)
 	if not name then
-		Library:create_notification({ name = "Enter a valid name (1-24 characters)", duration = 3 })
+		notify("Enter a valid name (1-24 chars)", 3, THEME.yellow)
 		return
 	end
 	if profileStore.profiles[name] then
-		Library:create_notification({ name = "That profile already exists; use Overwrite", duration = 3 })
+		notify("Profile exists; use Overwrite", 3, THEME.yellow)
 		return
 	end
 	profileStore.profiles[name] = copyCfg(cfg)
@@ -611,34 +1440,30 @@ configSection:Button({ name = "Save as New Profile", Callback = function()
 	profileStore.active = name
 	if saveCfg(true) then
 		refreshProfileList(name)
-		Library:create_notification({ name = "Created profile: " .. name, duration = 3 })
+		notify("Created profile: " .. name, 3, THEME.green)
 	end
-end })
+end, THEME.cyan, 5)
 
-configSection:Button({ name = "Load Selected Profile", Callback = function()
-	applyProfile(selectedProfile)
-end })
-
-configSection:Button({ name = "Overwrite Selected Profile", Callback = function()
+addButton(cfgMgrSec, "Overwrite Selected Profile", function()
 	if not profileStore.profiles[selectedProfile] then
-		Library:create_notification({ name = "Select an existing profile first", duration = 3 })
+		notify("Select an existing profile first", 3, THEME.yellow)
 		return
 	end
 	profileStore.profiles[selectedProfile] = copyCfg(cfg)
 	profileStore.active = selectedProfile
 	if saveCfg(true) then
-		Library:create_notification({ name = "Updated profile: " .. selectedProfile, duration = 3 })
+		notify("Overwrote profile: " .. selectedProfile, 3, THEME.cyan)
 	end
-end })
+end, THEME.cyan, 6)
 
-configSection:Button({ name = "Rename Selected Profile", Callback = function()
+addButton(cfgMgrSec, "Rename Selected Profile", function()
 	local newName = validProfileName(profileNameInput)
 	if not newName then
-		Library:create_notification({ name = "Enter a valid new name", duration = 3 })
+		notify("Enter a valid new name", 3, THEME.yellow)
 		return
 	end
 	if newName ~= selectedProfile and profileStore.profiles[newName] then
-		Library:create_notification({ name = "A profile with that name already exists", duration = 3 })
+		notify("A profile with that name already exists", 3, THEME.yellow)
 		return
 	end
 	local oldName = selectedProfile
@@ -648,11 +1473,11 @@ configSection:Button({ name = "Rename Selected Profile", Callback = function()
 	profileStore.active = newName
 	if saveCfg(true) then
 		refreshProfileList(newName)
-		Library:create_notification({ name = "Renamed profile to: " .. newName, duration = 3 })
+		notify("Renamed to: " .. newName, 3, THEME.cyan)
 	end
-end })
+end, THEME.yellow, 7)
 
-configSection:Button({ name = "Delete Selected Profile", Callback = function()
+addButton(cfgMgrSec, "Delete Selected Profile", function()
 	if not profileStore.profiles[selectedProfile] then return end
 	local deleting = selectedProfile
 	local wasActive = profileStore.active == deleting
@@ -670,31 +1495,34 @@ configSection:Button({ name = "Delete Selected Profile", Callback = function()
 		saveCfg(true)
 	end
 	refreshProfileList(nextName)
-	Library:create_notification({ name = "Deleted profile: " .. deleting, duration = 3 })
-end })
+	notify("Deleted profile: " .. deleting, 3, THEME.red)
+end, THEME.red, 8)
 
-liveLabel(configStatus, function()
-	return "Active: " .. tostring(selectedProfile)
-end)
-liveLabel(configStatus, function()
-	return "Saved profiles: " .. tostring(#getProfileNames())
-end)
-configStatus:Label({ name = "Profiles are stored separately in bd_hub_profiles.json. Changes to settings automatically update the active profile." })
+-- 6. Misc
+local miscPage = createTab("misc", 6)
+local miscSec = createSection(miscPage, "Session & Shell", 1)
+addNote(miscSec, "MewHub v" .. VERSION .. " // ~/mew local shell", 1)
+addNote(miscSec, "Press RightControl to show or hide the terminal window.", 2)
+addButton(miscSec, "Unload MewHub", function()
+	S.Unload()
+end, THEME.red, 3)
 
-local miscTab = win:Tab({ name = "Misc", icon = "lucide:info" })
-local actions = miscTab:Section({ name = "Script", side = "left" })
-actions:Label({ name = "v" .. VERSION .. " - RightControl toggles the UI" })
-actions:Button({ name = "Unload Script", Callback = function() S.Unload() end })
+-- Toggle UI visibility with RightControl
+conn(UserInputService.InputBegan:Connect(function(input, gp)
+	if not gp and input.KeyCode == Enum.KeyCode.RightControl then
+		ScreenGui.Enabled = not ScreenGui.Enabled
+	end
+end))
 
 function S.Unload()
-	if G.EzeBD == S then G.EzeBD = nil end
+	if G.MewHub == S then G.MewHub = nil end
 	if FX.meter ~= ownMeter then FX.meter = ownMeter end
 	if Input.poll ~= ownPoll then Input.poll = ownPoll end
 	if FX.flash ~= ownFlash then FX.flash = ownFlash end
 	if fireClass and ownFire then fireClass.Fire = ownFire end
 	setDribbleCd(false)
 	for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
-	pcall(function() Library:Unload() end)
+	pcall(function() ScreenGui:Destroy() end)
 end
 
-Library:create_notification({ name = "Eze Hub loaded - RightControl to toggle", duration = 4 })
+notify("MewHub loaded [~/mew] - RightControl to toggle", 4, THEME.green)
