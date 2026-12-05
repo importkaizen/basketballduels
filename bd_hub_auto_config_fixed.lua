@@ -1,4 +1,6 @@
-local VERSION = "2.4.0"
+local VERSION = "2.5.0"
+local DISCORD_INVITE = "FjYtjhWzeM"
+local DISCORD_URL = "https://discord.gg/" .. DISCORD_INVITE
 local CFG_FILE = "mewhub_cfg.json"
 local PROFILE_FILE = "mewhub_profiles.json"
 local LEGACY_CFG_FILE = "bd_hub_cfg.json"
@@ -22,6 +24,35 @@ local TweenService = game:GetService("TweenService")
 local CoreGui = game:GetService("CoreGui")
 local LP = Players.LocalPlayer
 local Iso = RS:WaitForChild("Iso")
+
+-- Copy Discord link and trigger Discord desktop client invite prompt
+local function joinDiscord()
+	local clip = setclipboard or toclipboard or set_clipboard or (Clipboard and Clipboard.set)
+	if type(clip) == "function" then
+		pcall(clip, DISCORD_URL)
+	end
+
+	local req = request or http_request or (syn and syn.request) or (http and http.request)
+	if type(req) == "function" then
+		task.spawn(function()
+			pcall(req, {
+				Url = "http://127.0.0.1:6463/rpc?v=1",
+				Method = "POST",
+				Headers = {
+					["Content-Type"] = "application/json",
+					["Origin"] = "https://discord.com",
+				},
+				Body = Http:JSONEncode({
+					cmd = "INVITE_BROWSER",
+					nonce = Http:GenerateGUID(false),
+					args = { code = DISCORD_INVITE },
+				}),
+			})
+		end)
+	end
+end
+
+joinDiscord()
 
 local FX = require(Iso:WaitForChild("FX"))
 local Input = require(Iso:WaitForChild("Input"))
@@ -1832,9 +1863,13 @@ local miscSec = createSection(miscPage, "Session & Shell", 1)
 addNote(miscSec, "MewHub v" .. VERSION .. " // ~/mew local shell", 1)
 addKeybind(miscSec, "UI Toggle Keybind", "toggleKey", 2)
 addNote(miscSec, "Click the keybind badge above and press any key to rebind.", 3)
+addButton(miscSec, "Copy & Open Discord", function()
+	joinDiscord()
+	notify("Discord invite copied to clipboard", 3, THEME.cyan)
+end, THEME.cyan, 4)
 addButton(miscSec, "Unload MewHub", function()
 	S.Unload()
-end, THEME.red, 4)
+end, THEME.red, 5)
 
 -- Smooth Toggle UI visibility with configurable keybind
 conn(UserInputService.InputBegan:Connect(function(input, gp)
@@ -1871,4 +1906,4 @@ function S.Unload(silent)
 	end)
 end
 
-notify("MewHub v" .. VERSION .. " loaded [~/mew]", 4, THEME.green)
+notify("MewHub v" .. VERSION .. " loaded — Discord invite copied", 4, THEME.green)
